@@ -1,11 +1,24 @@
 import { NextResponse } from "next/server";
+import { createHash, timingSafeEqual } from "node:crypto";
 
 const ALLOWED_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
+const MAX_BODY_SIZE = MAX_FILE_SIZE + 64 * 1024;
+const RATE_WINDOW_MS = 60_000;
+const MAX_REQUESTS_PER_WINDOW = 10;
 const MODEL = "gemini-3.1-flash-lite";
 const USER_GROUPS = ["wheelchair_users", "blind_people", "other_disabilities"];
+let windowEndsAt = 0;
+let requestsInWindow = 0;
 
-const impactSchema = {
+type Schema =
+  | { type: "object"; properties: Record<string, Schema>; required: string[] }
+  | { type: "array"; items: Schema }
+  | { type: "string"; enum?: string[] }
+  | { type: "number"; minimum: number; maximum: number }
+  | { type: "boolean" };
+
+const impactSchema: Schema = {
   type: "object",
   properties: {
     affected: { type: "boolean" },
@@ -14,7 +27,7 @@ const impactSchema = {
   required: ["affected", "impact"]
 };
 
-const responseSchema = {
+const responseSchema: Schema = {
   type: "object",
   properties: {
     detected_objects: { type: "array", items: { type: "string" } },
@@ -25,7 +38,7 @@ const responseSchema = {
         type: "object",
         properties: {
           type: { type: "string" },
-          severity: { type: "string", enum: ["low", "medium", "high"] },
+          severity: { type: "string", enum: ["low", "medium", "high", "unknown"] },
           evidence: { type: "string" },
           confidence: { type: "number", minimum: 0, maximum: 1 },
           affected_users: {
@@ -76,39 +89,121 @@ the visible area.
 Distinguish visible observations from uncertain inferences. When more
 information is needed, set verification_required to true and explain what to
 check. Otherwise use an empty verification_note.
+Use severity "unknown" when an obstacle is visible but its severity cannot be determined.
 Return an empty obstacles array if no obstacle is visible. An affected value
 of false means no impact was identified for that group in this image.
 Do not certify a route as safe or accessible from one image.
 `;
 
+function matchesSchema(value: unknown, schema: Schema): boolean {
+  switch (schema.type) {
+    case "object": {
+      if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+      const fields = value as Record<string, unknown>;
+      return schema.required.every((key) => Object.hasOwn(fields, key))
+        && Object.entries(fields).every(([key, field]) =>
+          Object.hasOwn(schema.properties, key) && matchesSchema(field, schema.properties[key]));
+    }
+    case "array":
+      return Array.isArray(value) && value.every((item) => matchesSchema(item, schema.items));
+    case "string":
+      return typeof value === "string" && (!schema.enum || schema.enum.includes(value));
+    case "number":
+      return typeof value === "number" && value >= schema.minimum && value <= schema.maximum;
+    case "boolean":
+      return typeof value === "boolean";
+  }
+}
+
+class UploadTooLarge extends Error {}
+
+async function readForm(request: Request, contentType: string) {
+  if (!request.body) throw new Error("Missing multipart body");
+  let bytes = 0;
+  const body = request.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      bytes += chunk.byteLength;
+      if (bytes > MAX_BODY_SIZE) throw new UploadTooLarge();
+      controller.enqueue(chunk);
+    }
+  }));
+  return new Response(body, { headers: { "Content-Type": contentType } }).formData();
+}
+
+function errorResponse(error: string, status: number, headers?: HeadersInit) {
+  return NextResponse.json({ error }, { status, headers });
+}
+
 export async function POST(request: Request) {
+  const accessToken = process.env.AI_ANALYZE_TOKEN?.trim();
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!accessToken || !apiKey) {
+    return errorResponse("AI image analysis is unavailable", 503);
+  }
+
+  const authorization = request.headers.get("authorization") ?? "";
+  const supplied = createHash("sha256").update(authorization).digest();
+  const expected = createHash("sha256").update(`Bearer ${accessToken}`).digest();
+  if (!timingSafeEqual(supplied, expected)) {
+    return errorResponse("Authentication required", 401, { "WWW-Authenticate": "Bearer" });
+  }
+
+  const contentType = request.headers.get("content-type") ?? "";
+  if (!/^multipart\/form-data(?:\s*;|$)/i.test(contentType)) {
+    return errorResponse("Expected multipart/form-data", 400);
+  }
+  if (Number(request.headers.get("content-length")) > MAX_BODY_SIZE) {
+    return errorResponse("Upload exceeds the request size limit", 413);
+  }
+
+  const now = Date.now();
+  if (now >= windowEndsAt) {
+    windowEndsAt = now + RATE_WINDOW_MS;
+    requestsInWindow = 0;
+  }
+  if (requestsInWindow >= MAX_REQUESTS_PER_WINDOW) {
+    return errorResponse("Too many analysis requests", 429, {
+      "Retry-After": String(Math.ceil((windowEndsAt - now) / 1000))
+    });
+  }
+  requestsInWindow++;
+
+  let formData: FormData;
   try {
-    const formData = await request.formData();
-    const image = formData.get("image");
+    formData = await readForm(request, contentType);
+  } catch (error) {
+    return error instanceof UploadTooLarge
+      ? errorResponse("Upload exceeds the request size limit", 413)
+      : errorResponse("Invalid multipart form", 400);
+  }
 
-    if (!(image instanceof File)) {
-      return NextResponse.json({ error: "No image file provided" }, { status: 400 });
-    }
+  const [image, ...extraImages] = formData.getAll("image");
+  if (!(image instanceof File) || extraImages.length) {
+    return errorResponse("Provide exactly one image file", 400);
+  }
+  if (!ALLOWED_TYPES.has(image.type)) {
+    return errorResponse("Unsupported image format", 415);
+  }
+  if (image.size > MAX_FILE_SIZE) {
+    return errorResponse("Image exceeds the 10 MiB size limit", 413);
+  }
+  if (image.size === 0) {
+    return errorResponse("Image is empty", 400);
+  }
 
-    if (!ALLOWED_TYPES.has(image.type)) {
-      return NextResponse.json({ error: "Unsupported image format" }, { status: 400 });
-    }
+  const imageBytes = Buffer.from(await image.arrayBuffer());
+  const validSignature = {
+    "image/jpeg": () => imageBytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])),
+    "image/png": () => imageBytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex")),
+    "image/webp": () => imageBytes.toString("ascii", 0, 4) === "RIFF"
+      && imageBytes.toString("ascii", 8, 12) === "WEBP"
+  };
+  if (!validSignature[image.type as keyof typeof validSignature]()) {
+    return errorResponse("Image data does not match its declared format", 415);
+  }
 
-    if (image.size === 0 || image.size > MAX_FILE_SIZE) {
-      return NextResponse.json(
-        { error: "Image must be between 1 byte and 10 MB" },
-        { status: 400 }
-      );
-    }
-
-    const apiKey = process.env.GEMINI_API_KEY?.trim();
-
-    if (!apiKey) {
-      console.error("GEMINI_API_KEY is missing");
-      return NextResponse.json({ error: "AI image analysis failed" }, { status: 500 });
-    }
-
-    const imageData = Buffer.from(await image.arrayBuffer()).toString("base64");
+  const timeout = AbortSignal.timeout(60_000);
+  try {
     const response = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,
       {
@@ -117,12 +212,12 @@ export async function POST(request: Request) {
           "Content-Type": "application/json",
           "x-goog-api-key": apiKey
         },
-        signal: AbortSignal.timeout(60_000),
+        signal: AbortSignal.any([timeout, request.signal]),
         body: JSON.stringify({
           contents: [{
             parts: [
               { text: PROMPT },
-              { inlineData: { mimeType: image.type, data: imageData } }
+              { inlineData: { mimeType: image.type, data: imageBytes.toString("base64") } }
             ]
           }],
           generationConfig: {
@@ -152,9 +247,17 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "AI image analysis failed" }, { status: 502 });
     }
 
-    return NextResponse.json(JSON.parse(output));
+    const analysis: unknown = JSON.parse(output);
+    if (!matchesSchema(analysis, responseSchema)) {
+      console.error("Gemini output does not match the analysis schema");
+      return errorResponse("AI image analysis failed", 502);
+    }
+    return NextResponse.json(analysis);
   } catch (error) {
+    if (timeout.aborted) {
+      return errorResponse("AI image analysis timed out", 504);
+    }
     console.error("AI image analysis error:", error instanceof Error ? error.name : "Unknown error");
-    return NextResponse.json({ error: "AI image analysis failed" }, { status: 500 });
+    return errorResponse("AI image analysis failed", 502);
   }
 }
