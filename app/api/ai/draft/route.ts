@@ -47,7 +47,7 @@ export async function POST(request: Request) {
     const result = data.candidates?.[0];
     const draft = (result?.content?.parts ?? []).filter((part) => !part.thought).map((part) => part.text ?? "").join("").trim();
     if (result?.finishReason !== "STOP" || !draft) return Response.json({ error: "No complete draft returned" }, { status: 502 });
-    return Response.json({ draft }, { headers: { "Cache-Control": "no-store" } });
+    return Response.json({ draft }, { headers: { "Cache-Control": "no-store", "X-AccessPath-Feature-Tier": "experimental" } });
   } catch {
     return Response.json({ error: "Drafting is unavailable" }, { status: timeout.aborted ? 504 : 502 });
   }

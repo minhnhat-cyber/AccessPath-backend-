@@ -1,15 +1,20 @@
+import { blockerVotes } from "./impactPolicy";
 import { BSON, MongoServerError } from "mongodb";
 import type { Collection } from "mongodb";
 import { getDatabase } from "./accesspath-db";
+import { withExpiry } from "./obstacle-lifecycle";
 import type { Group, ObstacleInput, ObstacleRecord } from "./obstacle-schema";
 
-type ObstacleDocument = {
+type Confirmation = { accountId: string; group: Group; value: "still_there" | "cleared" };
+
+export type ObstacleDocument = {
   _id: string;
   obstacle: ObstacleRecord;
   location: { type: "Point"; coordinates: [longitude: number, latitude: number] };
   version: number;
   updatedAt: Date;
-  confirmations?: { accountId: string; group: Group; value: "still_there" | "cleared" }[];
+  confirmations?: Confirmation[];
+  confirmationHistory?: { endedAt: string; nextReportId: string; votes: Confirmation[] }[];
 };
 
 let collectionPromise: Promise<Collection<ObstacleDocument>> | undefined;
@@ -33,28 +38,68 @@ export function getObstacleCollection() {
 export class ObstacleSizeError extends Error {}
 export class ObstacleWriteConflictError extends Error {}
 
-export async function saveObstacle(collection: Collection<ObstacleDocument>, incoming: ObstacleInput, reporter: { id: string; name: string }) {
+export async function saveObstacle(
+  collection: Collection<ObstacleDocument>,
+  incoming: ObstacleInput,
+  reporter: { id: string; name: string; role?: "admin" | "user" },
+  role: "admin" | "user" = reporter.role ?? "user"
+) {
   for (let attempt = 0; attempt < 5; attempt++) {
     const previous = await collection.findOne({ _id: incoming.id });
     const saved = previous?.obstacle;
-    const reports = new Map(saved?.reports.map((report) => [report.id, report]));
+    const existing = saved?.reports ?? [];
+    const known = new Set(existing.map(report => report.id));
     const received = new Date().toISOString();
-    for (const report of incoming.reports.filter((item) => item.reporterId === reporter.id)) {
-      if (!reports.has(report.id)) reports.set(report.id, {
-        ...report, reporterId: reporter.id, reporterName: reporter.name, timestamp: received
-      });
+    const additions = incoming.reports.filter(report => {
+      if (report.reporterId !== reporter.id || known.has(report.id)) return false;
+      known.add(report.id);
+      return true;
+    }).map(report => ({ ...report, reporterId: reporter.id, reporterName: reporter.name, timestamp: received }));
+    if (!additions.length) return saved ?? null;
+    const reopening = saved?.archived === true;
+    if (reopening && incoming.reopenFrom !== saved.updatedAt) throw new ObstacleWriteConflictError();
+    const isExpired = Boolean(saved && (saved.expired === true || withExpiry(saved).expired === true));
+    const resetCycle = reopening || isExpired;
+    const history = reopening ? existing.map(report => ({ ...report, inactive: true })) : existing;
+    const reports: ObstacleRecord["reports"] = [...additions, ...history];
+
+    const activeReporters = new Set(
+      reports.filter(report => !report.inactive).map(report => report.reporterId)
+    ).size;
+    const canBePermanent = role === "admin" || activeReporters >= 2;
+    let duration: ObstacleRecord["duration"];
+    if (saved && !reopening) {
+      if (saved.duration === "permanent") {
+        duration = "permanent";
+      } else if (incoming.duration === "permanent" && canBePermanent) {
+        duration = "permanent";
+      } else {
+        duration = saved.duration;
+      }
+    } else {
+      duration = incoming.duration === "permanent" && canBePermanent ? "permanent" : "temporary";
     }
-    if (saved && reports.size === saved.reports.length) return saved;
-    if (!reports.size) return null;
+
+    const resolvedPathContext = incoming.pathContext ?? saved?.pathContext;
+    const preserveActiveCycle = Boolean(saved) && !resetCycle;
 
     const obstacle: ObstacleRecord = {
       ...(saved ?? incoming),
+      ...(resolvedPathContext ? { pathContext: resolvedPathContext } : {}),
+      duration,
       tags: [...new Set([...(saved?.tags ?? []), ...incoming.tags])],
-      reports: [...reports.values()].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp)),
-      adminVerified: saved?.adminVerified ?? false,
+      reports,
+      reopenFrom: undefined,
+      adminVerified: !reopening && (saved?.adminVerified ?? false),
       archived: false, expired: false, observedAt: received, updatedAt: received,
-      stillThereCount: 0, clearedCount: 0, clearedByGroups: []
+      stillThereCount: preserveActiveCycle ? saved!.stillThereCount : 0,
+      clearedCount: preserveActiveCycle ? saved!.clearedCount : 0,
+      clearedByGroups: preserveActiveCycle ? saved!.clearedByGroups : []
     };
+    const confirmationHistory = [...(previous?.confirmationHistory ?? [])];
+    if (resetCycle && previous?.confirmations?.length) {
+      confirmationHistory.push({ endedAt: received, nextReportId: additions[0].id, votes: previous.confirmations });
+    }
     const [lat, lng] = obstacle.coords;
     const document: ObstacleDocument = {
       _id: incoming.id,
@@ -62,7 +107,8 @@ export async function saveObstacle(collection: Collection<ObstacleDocument>, inc
       location: { type: "Point", coordinates: [lng, lat] },
       version: (previous?.version ?? 0) + 1,
       updatedAt: new Date(received),
-      confirmations: []
+      confirmationHistory,
+      confirmations: preserveActiveCycle ? previous?.confirmations ?? [] : []
     };
     if (obstacle.reports.length > 250 || BSON.calculateObjectSize(document) > 8 * 1024 * 1024) {
       throw new ObstacleSizeError();
@@ -119,16 +165,7 @@ export async function changeObstacle(
       if (obstacle.duration === "temporary" && obstacle.clearedCount >= Math.max(2, obstacle.stillThereCount)) {
         const groups: Group[] = ["wheelchair", "vision", "mobility"];
         obstacle.archived = groups.every((group) => {
-          const reporters = new Set<string>();
-          const levels = obstacle.reports
-            .filter((report) => {
-              if (reporters.has(report.reporterId) || (report.reportedGroups && !report.reportedGroups.includes(group))) return false;
-              reporters.add(report.reporterId);
-              return true;
-            })
-            .map((report) => ["passable", "difficult", "impassable"].indexOf(report.impacts[group]))
-            .sort((a, b) => a - b);
-          return levels[Math.floor(levels.length / 2)] !== 2 || obstacle.clearedByGroups.includes(group);
+          return blockerVotes(obstacle.reports, group) === 0 || obstacle.clearedByGroups.includes(group);
         });
       }
     }

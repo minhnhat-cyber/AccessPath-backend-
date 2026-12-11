@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { fetchValhallaRoutes } from "../../../lib/valhalla";
 
 type Point = { lat: number; lng: number };
 type Coordinates = [longitude: number, latitude: number];
@@ -7,7 +8,7 @@ const ORS_MANEUVERS: Record<number, string> = {
   0: "TURN_LEFT", 1: "TURN_RIGHT", 4: "TURN_SLIGHT_LEFT", 5: "TURN_SLIGHT_RIGHT", 10: "DESTINATION", 11: "DEPART"
 };
 type Candidate = {
-  source: "google" | "ors";
+  source: "google" | "ors" | "valhalla";
   distanceMeters: number;
   durationSeconds: number;
   path: Point[];
@@ -143,38 +144,54 @@ async function fetchOrsRoutes(key: string, origin: Point, destination: Point, wh
 }
 
 export async function POST(request: Request) {
+  const noStore = { "Cache-Control": "no-store" };
   const token = process.env.AI_ANALYZE_TOKEN?.trim();
-  if (!token) return Response.json({ error: "Routing is unavailable" }, { status: 503 });
+  if (!token) return Response.json({ error: "Routing is unavailable" }, { status: 503, headers: noStore });
 
   const digest = (value: string) => createHash("sha256").update(value).digest();
   if (!timingSafeEqual(digest(request.headers.get("authorization") ?? ""), digest(`Bearer ${token}`))) {
     return Response.json({ error: "Authentication required" }, {
       status: 401,
-      headers: { "WWW-Authenticate": "Bearer" }
+      headers: { ...noStore, "WWW-Authenticate": "Bearer" }
     });
   }
 
-  let body: { origin?: unknown; destination?: unknown; wheelchair?: unknown; avoid?: unknown } | null;
+  let body: { origin?: unknown; destination?: unknown; wheelchair?: unknown; avoid?: unknown; comparison?: unknown } | null;
   try {
     body = await request.json();
   } catch {
-    return Response.json({ error: "Invalid JSON" }, { status: 400 });
+    return Response.json({ error: "Invalid JSON" }, { status: 400, headers: noStore });
   }
   if (!isPoint(body?.origin) || !isPoint(body?.destination)
     || (body.wheelchair !== undefined && typeof body.wheelchair !== "boolean")) {
-    return Response.json({ error: "Provide origin and destination coordinates and an optional wheelchair boolean" }, { status: 400 });
+    return Response.json({ error: "Provide origin and destination coordinates and an optional wheelchair boolean" }, { status: 400, headers: noStore });
   }
   const avoid = body.avoid ?? [];
   if (!Array.isArray(avoid) || avoid.length > 30 || !avoid.every(isPoint)) {
-    return Response.json({ error: "Provide up to 30 obstacle coordinates to avoid" }, { status: 400 });
+    return Response.json({ error: "Provide up to 30 obstacle coordinates to avoid" }, { status: 400, headers: noStore });
+  }
+  const comparison = body.comparison;
+  if (comparison !== undefined && comparison !== "foot" && comparison !== "blind" && comparison !== "wheelchair") {
+    return Response.json({ error: "Invalid Valhalla comparison profile" }, { status: 400, headers: noStore });
+  }
+  const timeout = AbortSignal.timeout(12_000);
+  const signal = AbortSignal.any([timeout, request.signal]);
+  if (comparison) {
+    const experimentalHeaders = { ...noStore, "X-AccessPath-Feature-Tier": "experimental" };
+    try {
+      const routes = await fetchValhallaRoutes(body.origin, body.destination, comparison, signal);
+      return Response.json({ routes, unavailableProviders: [] }, { headers: experimentalHeaders });
+    } catch {
+      return Response.json({ routes: [], unavailableProviders: ["valhalla"] }, {
+        status: timeout.aborted ? 504 : 502, headers: experimentalHeaders
+      });
+    }
   }
 
   const googleKey = avoid.length ? undefined : process.env.GOOGLE_MAPS_DEMO_API?.trim();
   const orsKey = process.env.OPEN_ROUTE_SERVICE?.trim();
-  if (!googleKey && !orsKey) return Response.json({ error: "No routing providers configured" }, { status: 503 });
+  if (!googleKey && !orsKey) return Response.json({ error: "No routing providers configured" }, { status: 503, headers: noStore });
 
-  const timeout = AbortSignal.timeout(12_000);
-  const signal = AbortSignal.any([timeout, request.signal]);
   const providers = [
     { name: "google", result: googleKey && fetchGoogleRoutes(googleKey, body.origin, body.destination, signal) },
     { name: "ors", result: orsKey && fetchOrsRoutes(orsKey, body.origin, body.destination, body.wheelchair === true, avoid, signal) }
@@ -193,5 +210,5 @@ export async function POST(request: Request) {
   });
 
   const status = successfulProviders ? 200 : timeout.aborted ? 504 : 502;
-  return Response.json({ routes, unavailableProviders }, { status, headers: { "Cache-Control": "no-store" } });
+  return Response.json({ routes, unavailableProviders }, { status, headers: noStore });
 }

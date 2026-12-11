@@ -131,7 +131,10 @@ async function readForm(request: Request, contentType: string) {
 }
 
 function errorResponse(error: string, status: number, headers?: HeadersInit) {
-  return NextResponse.json({ error }, { status, headers });
+  return NextResponse.json({ error }, {
+    status,
+    headers: { "Cache-Control": "no-store", "X-AccessPath-Feature-Tier": "experimental", ...headers }
+  });
 }
 
 export async function POST(request: Request) {
@@ -252,7 +255,9 @@ export async function POST(request: Request) {
       console.error("Gemini output does not match the analysis schema");
       return errorResponse("AI image analysis failed", 502);
     }
-    return NextResponse.json(analysis);
+    return NextResponse.json(analysis, {
+      headers: { "Cache-Control": "no-store", "X-AccessPath-Feature-Tier": "experimental" }
+    });
   } catch (error) {
     if (timeout.aborted) {
       return errorResponse("AI image analysis timed out", 504);

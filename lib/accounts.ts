@@ -1,9 +1,25 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
+import type { Collection } from "mongodb";
 import { getDatabase } from "./accesspath-db";
+import type { Group } from "./obstacle-schema";
 
-type Account = { _id: string; name: string; salt: string; passwordHash: string; role: "user" | "admin" };
+export const DEFAULT_ACCESSIBILITY_GROUP: Group = "wheelchair";
+export const GROUP_CHANGE_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
+export const REGISTER_RATE_LIMIT_MAX = 5;
+export const REGISTER_RATE_LIMIT_WINDOW_MS = 15 * 60_000;
+
+export type Account = {
+  _id: string;
+  name: string;
+  salt: string;
+  passwordHash: string;
+  role: "user" | "admin";
+  accessibilityGroup?: Group;
+  groupUpdatedAt?: Date;
+};
 type Session = { _id: string; accountId: string; expiresAt: Date };
+type UsageLimit = { _id: string; count: number; expiresAt: Date };
 export const SESSION_COOKIE = "accesspath_session";
 export const SESSION_SECONDS = 7 * 24 * 60 * 60;
 const derive = promisify(scrypt);
@@ -14,12 +30,18 @@ export async function accountStores() {
   return {
     accounts: database.collection<Account>("accounts"),
     sessions: database.collection<Session>("sessions"),
-    limits: database.collection<{ _id: string; count: number; expiresAt: Date }>("usage_limits")
+    limits: database.collection<UsageLimit>("usage_limits")
   };
 }
 
-export async function consumeLimit(key: string, maximum: number, periodMs: number, count = 1) {
-  const { limits } = await accountStores();
+export async function consumeLimit(
+  key: string,
+  maximum: number,
+  periodMs: number,
+  count = 1,
+  limitsCollection?: Collection<UsageLimit>
+) {
+  const limits = limitsCollection ?? (await accountStores()).limits;
   const bucket = Math.floor(Date.now() / periodMs);
   const counter = await limits.findOneAndUpdate({ _id: `${key}:${bucket}` }, {
     $inc: { count }, $setOnInsert: { expiresAt: new Date((bucket + 2) * periodMs) }
@@ -27,10 +49,115 @@ export async function consumeLimit(key: string, maximum: number, periodMs: numbe
   return (counter?.count ?? maximum + 1) <= maximum;
 }
 
-export async function makeAccount(email: string, name: string, password: string): Promise<Account> {
+export function resolveAccountGroup(account: Pick<Account, "accessibilityGroup">): Group {
+  return account.accessibilityGroup ?? DEFAULT_ACCESSIBILITY_GROUP;
+}
+
+export function canUpdateAccessibilityGroup(
+  account: Pick<Account, "groupUpdatedAt">,
+  nowMs = Date.now()
+) {
+  if (!account.groupUpdatedAt) return { allowed: true as const, retryAfterSeconds: 0 };
+  const lastMs = new Date(account.groupUpdatedAt).getTime();
+  if (!Number.isFinite(lastMs)) return { allowed: true as const, retryAfterSeconds: 0 };
+  const elapsed = nowMs - lastMs;
+  if (elapsed >= GROUP_CHANGE_COOLDOWN_MS) return { allowed: true as const, retryAfterSeconds: 0 };
+  return {
+    allowed: false as const,
+    retryAfterSeconds: Math.max(1, Math.ceil((GROUP_CHANGE_COOLDOWN_MS - elapsed) / 1000))
+  };
+}
+
+export async function updateAccountAccessibilityGroup(
+  accounts: Collection<Account>,
+  accountId: string,
+  nextGroup: Group,
+  now = new Date()
+) {
+  const account = await accounts.findOne({ _id: accountId });
+  if (!account) return { status: 404 as const, error: "Account not found" };
+  if (resolveAccountGroup(account) === nextGroup) {
+    return { status: 200 as const, account };
+  }
+  const check = canUpdateAccessibilityGroup(account, now.getTime());
+  if (!check.allowed) {
+    return {
+      status: 429 as const,
+      error: "Accessibility group can only be changed once every 7 days.",
+      retryAfterSeconds: check.retryAfterSeconds
+    };
+  }
+  await accounts.updateOne(
+    { _id: accountId },
+    { $set: { accessibilityGroup: nextGroup, groupUpdatedAt: now } }
+  );
+  return {
+    status: 200 as const,
+    account: { ...account, accessibilityGroup: nextGroup, groupUpdatedAt: now }
+  };
+}
+
+export function extractClientIp(request: Request): string {
+  const forwarded = request.headers.get("x-forwarded-for");
+  if (forwarded) {
+    const first = forwarded.split(",")[0]?.trim();
+    if (first) return first;
+  }
+  const realIp = request.headers.get("x-real-ip")?.trim();
+  return realIp || "unknown";
+}
+
+export function createIpRateLimiter(
+  maximum = REGISTER_RATE_LIMIT_MAX,
+  windowMs = REGISTER_RATE_LIMIT_WINDOW_MS
+) {
+  const hits = new Map<string, number[]>();
+  return {
+    consume(ip: string, nowMs = Date.now()) {
+      const cutoff = nowMs - windowMs;
+      const recent = (hits.get(ip) ?? []).filter((timestamp) => timestamp > cutoff);
+      if (recent.length >= maximum) {
+        hits.set(ip, recent);
+        const retryAfterSeconds = Math.max(1, Math.ceil((recent[0] + windowMs - nowMs) / 1000));
+        return { allowed: false as const, remaining: 0, retryAfterSeconds };
+      }
+      recent.push(nowMs);
+      hits.set(ip, recent);
+      if (hits.size > 10_000) {
+        for (const [key, timestamps] of hits) {
+          const active = timestamps.filter((timestamp) => timestamp > cutoff);
+          if (active.length) hits.set(key, active);
+          else hits.delete(key);
+        }
+      }
+      return { allowed: true as const, remaining: Math.max(0, maximum - recent.length), retryAfterSeconds: 0 };
+    },
+    reset() {
+      hits.clear();
+    }
+  };
+}
+
+export const registrationRateLimiter = createIpRateLimiter();
+
+export async function makeAccount(
+  email: string,
+  name: string,
+  password: string,
+  accessibilityGroup: Group = DEFAULT_ACCESSIBILITY_GROUP,
+  now = new Date()
+): Promise<Account> {
   const salt = randomBytes(16).toString("hex");
   const passwordHash = (await derive(password, salt, 64) as Buffer).toString("hex");
-  return { _id: email, name, salt, passwordHash, role: "user" };
+  return {
+    _id: email,
+    name,
+    salt,
+    passwordHash,
+    role: "user",
+    accessibilityGroup,
+    groupUpdatedAt: now
+  };
 }
 
 export async function checkPassword(account: Account | null, password: string) {
@@ -39,7 +166,13 @@ export async function checkPassword(account: Account | null, password: string) {
 }
 
 export function publicAccount(account: Account) {
-  return { id: digest(account._id), name: account.name, role: account.role };
+  return {
+    id: digest(account._id),
+    name: account.name,
+    role: account.role,
+    accessibilityGroup: resolveAccountGroup(account),
+    ...(account.groupUpdatedAt ? { groupUpdatedAt: new Date(account.groupUpdatedAt).toISOString() } : {})
+  };
 }
 
 export async function createSession(accountId: string) {

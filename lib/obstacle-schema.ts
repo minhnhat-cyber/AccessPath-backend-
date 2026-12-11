@@ -2,6 +2,14 @@ import { z } from "zod";
 
 const group = z.enum(["wheelchair", "vision", "mobility"]);
 const impact = z.enum(["passable", "difficult", "impassable"]);
+export const pathContextSchema = z.enum([
+  "ground_sidewalk",
+  "stairs",
+  "ramp",
+  "overpass_bridge",
+  "indoor_upper_floor",
+  "crossing"
+]);
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/);
 const timestamp = z.iso.datetime({ offset: true });
 
@@ -30,10 +38,12 @@ export const obstacleSchema = z.object({
     "Sidewalk obstruction / vendor", "Construction / roadwork", "Other"
   ]),
   duration: z.enum(["permanent", "temporary"]),
+  pathContext: pathContextSchema.optional(),
   tags: z.array(z.enum([
     "tactile_blocked", "no_curb_ramp", "no_audible_crossing", "stairs_no_ramp",
     "uneven_surface", "narrow_sidewalk", "construction"
   ])).max(7),
+  reopenFrom: timestamp.optional(),
   reports: z.array(report).min(1).max(250),
   stillThereCount: z.number().int().min(0).max(10_000),
   clearedCount: z.number().int().min(0).max(10_000),
@@ -44,7 +54,9 @@ export const obstacleSchema = z.object({
 
 export type ObstacleInput = z.infer<typeof obstacleSchema>;
 export type Group = z.infer<typeof group>;
-export type ObstacleRecord = ObstacleInput & {
+export type PathContext = z.infer<typeof pathContextSchema>;
+export type ObstacleRecord = Omit<ObstacleInput, "reports"> & {
+  reports: (ObstacleInput["reports"][number] & { inactive?: boolean })[];
   adminVerified: boolean;
   archived?: boolean;
   observedAt?: string;

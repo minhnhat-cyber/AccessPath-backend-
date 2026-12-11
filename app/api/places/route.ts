@@ -46,15 +46,26 @@ export async function POST(request: Request) {
 
     const params = new URLSearchParams({ sessionToken: data.session, languageCode: "en", regionCode: "TH" });
     const result = await fetch(`https://places.googleapis.com/v1/places/${data.id}?${params}`, {
-      headers: { "X-Goog-Api-Key": key, "X-Goog-FieldMask": "location" },
+      headers: { "X-Goog-Api-Key": key, "X-Goog-FieldMask": "location,accessibilityOptions" },
       signal
     });
     if (!result.ok) return response({ error: "Could not locate that address.", providerStatus: result.status }, 502);
-    const body: { location?: { latitude: number; longitude: number } } = await result.json();
+    const body: {
+      location?: { latitude: number; longitude: number };
+      accessibilityOptions?: Record<string, unknown>;
+    } = await result.json();
     if (!body.location || !Number.isFinite(body.location.latitude) || !Number.isFinite(body.location.longitude)) {
       return response({ error: "Coordinates are unavailable for that address." }, 404);
     }
-    return response({ coords: [body.location.latitude, body.location.longitude] });
+    // Missing values mean unknown, including when Google omits the entire object.
+    const accessibility = Object.fromEntries([
+      "wheelchairAccessibleEntrance", "wheelchairAccessibleParking",
+      "wheelchairAccessibleRestroom", "wheelchairAccessibleSeating"
+    ].map((field) => {
+      const value = body.accessibilityOptions?.[field];
+      return [field, typeof value === "boolean" ? value : null];
+    }));
+    return response({ coords: [body.location.latitude, body.location.longitude], accessibility });
   } catch {
     return response({ error: "Google address search is unavailable." }, 502);
   }

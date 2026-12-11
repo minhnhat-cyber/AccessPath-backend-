@@ -20,6 +20,12 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
+## Additional map sources
+
+**Traffy Fondue Exchange** is a read-only map layer. Set `TRAFFY_USERNAME` and `TRAFFY_PASSWORD` in the backend `.env` using the Exchange account issued by Traffy. Set `TRAFFY_ORG_ID` only when selecting an organization allowed by your account. The layer aggregates recent reports into roughly 200 m areas near the selected campus. It returns counts and categories without descriptions, photos, addresses or exact report positions.
+
+**Valhalla** is an optional comparison in Directions. The local demo uses the FOSSGIS public Valhalla server with a per-process request limit. To use your own service instead, set `VALHALLA_ROUTE_URL` to its full `/route` URL.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:
@@ -35,3 +41,9 @@ The easiest way to deploy your Next.js app is to use the [Vercel Platform](https
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
 
+
+## OpenStreetMap accessibility layer
+
+Use the **OSM accessibility** map control to load mapped steps, wheelchair access, wheelchair ramps, kerbs, incline and tactile paving near the current campus. Click a purple O marker/line or use the feature selector to inspect tags and open the original OSM feature. Missing information stays Unknown. The layer is separate from AccessPath obstacle reports and does not affect challenge/trust or route ranking.
+
+The backend endpoint `/api/osm?campus=huamak|suvarnabhumi` needs the existing backend authorization token, but no additional provider key. It queries a fixed campus area on demand, caps display at 300 features, caches per campus for 30 minutes and backs off for 60 seconds after errors. An unavailable feed and an empty result are distinct states. Public Overpass availability and campus data coverage are not guaranteed. Display attribution links to OpenStreetMap contributors and the ODbL license.

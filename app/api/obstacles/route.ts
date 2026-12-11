@@ -45,7 +45,7 @@ export async function GET(request: Request) {
       if (!parsed.success) return Response.json({ error: "Invalid location or category" }, { status: 400, headers: noStore });
       const point = parsed.data;
       const docs = await collection.find({
-        "obstacle.campus": point.campus, "obstacle.type": point.type, "obstacle.archived": { $ne: true },
+        "obstacle.campus": point.campus, "obstacle.type": point.type,
         location: { $near: { $geometry: { type: "Point", coordinates: [point.lng, point.lat] }, $maxDistance: 20 } },
         "obstacle.reports.timestamp": { $gte: new Date(Date.now() - 30 * 86_400_000).toISOString() }
       }).limit(5).toArray();
@@ -95,7 +95,7 @@ export async function PUT(request: Request) {
     if (fresh.length && !await consumeLimit(`report:${actor.id}`, 15, 86_400_000, fresh.length)) {
       return Response.json({ error: "Daily report limit reached" }, { status: 429, headers: noStore });
     }
-    const obstacle = await saveObstacle(collection, parsed.data, actor);
+    const obstacle = await saveObstacle(collection, parsed.data, actor, account.role);
     if (!obstacle) return Response.json({ error: "No report from this account" }, { status: 400, headers: noStore });
     return Response.json({ obstacle: withExpiry(obstacle) }, { headers: noStore });
   } catch (error) {
@@ -114,14 +114,22 @@ export async function POST(request: Request) {
   if (typeof uri !== "string") return uri;
   if (request.headers.get("sec-fetch-site") === "cross-site") return Response.json({ error: "Invalid origin" }, { status: 403, headers: noStore });
   const body = await request.json().catch(() => null);
-  const action = z.object({ id: obstacleSchema.shape.id, action: z.enum(["still_there", "cleared", "verify", "archive"]),
-    group: z.enum(["wheelchair", "vision", "mobility"]) }).safeParse(body);
+  const action = z.object({
+    id: obstacleSchema.shape.id,
+    action: z.enum(["still_there", "cleared", "verify", "archive"]),
+    group: z.enum(["wheelchair", "vision", "mobility"]).optional()
+  }).safeParse(body);
   if (!action.success) return Response.json({ error: "Invalid obstacle action" }, { status: 400, headers: noStore });
   try {
     const account = await getAccount(request);
     if (!account) return Response.json({ error: "Sign in required" }, { status: 401, headers: noStore });
-    const { id, group, action: type } = action.data;
-    const result = await changeObstacle(await getObstacleCollection(), id, type, { ...publicAccount(account), group });
+    const { id, action: type } = action.data;
+    const actor = publicAccount(account);
+    const result = await changeObstacle(await getObstacleCollection(), id, type, {
+      id: actor.id,
+      role: actor.role,
+      group: actor.accessibilityGroup
+    });
     return Response.json(result.obstacle ? { obstacle: withExpiry(result.obstacle) } : { error: result.error }, {
       status: result.status, headers: noStore
     });
