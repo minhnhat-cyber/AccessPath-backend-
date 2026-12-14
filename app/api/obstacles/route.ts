@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { getDatabaseConfig } from "../../../lib/database-request";
 import { z } from "zod";
 import { consumeLimit, getAccount, publicAccount } from "../../../lib/accounts";
 import { obstacleSchema } from "../../../lib/obstacle-schema";
@@ -8,21 +8,7 @@ import { withExpiry } from "../../../lib/obstacle-lifecycle";
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const noStore = { "Cache-Control": "no-store" };
 
-function getDatabaseConfig(request: Request) {
-  const uri = process.env.MONGODB_URI?.trim();
-  const token = process.env.AI_ANALYZE_TOKEN?.trim();
-  if (!uri || !token) {
-    return Response.json({ error: "Database is not configured" }, { status: 503, headers: noStore });
-  }
-  const hash = (value: string) => createHash("sha256").update(value).digest();
-  if (!timingSafeEqual(hash(request.headers.get("authorization") ?? ""), hash(`Bearer ${token}`))) {
-    return Response.json({ error: "Authentication required" }, {
-      status: 401,
-      headers: { ...noStore, "WWW-Authenticate": "Bearer" }
-    });
-  }
-  return uri;
-}
+
 
 function databaseError(error: unknown) {
   console.error("Obstacle database operation failed", error instanceof Error ? error.name : "UnknownError");
@@ -125,6 +111,9 @@ export async function POST(request: Request) {
     if (!account) return Response.json({ error: "Sign in required" }, { status: 401, headers: noStore });
     const { id, action: type } = action.data;
     const actor = publicAccount(account);
+    if (!actor.accessibilityGroup && (type === "still_there" || type === "cleared")) {
+      return Response.json({ error: "Confirm your profile in Account before voting." }, { status: 409, headers: noStore });
+    }
     const result = await changeObstacle(await getObstacleCollection(), id, type, {
       id: actor.id,
       role: actor.role,

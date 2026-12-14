@@ -2,9 +2,8 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import {
   buildGeminiDraftPayload,
   DEFAULT_GEMINI_DRAFT_MODEL,
-  DRAFT_RATE_WINDOW_MS,
+  consumeDraftRequest,
   extractGeminiDraftText,
-  MAX_DRAFTS_PER_WINDOW,
   parseDraftBody,
 } from "../../../../lib/ai-draft";
 
@@ -12,14 +11,6 @@ const CORE_HEADERS = {
   "Cache-Control": "no-store",
   "X-AccessPath-Feature-Tier": "core",
 };
-
-let windowEndsAt = 0;
-let requestsInWindow = 0;
-
-export function resetDraftRateLimitForTests() {
-  windowEndsAt = 0;
-  requestsInWindow = 0;
-}
 
 export async function POST(request: Request) {
   const token = process.env.AI_ANALYZE_TOKEN?.trim();
@@ -49,24 +40,12 @@ export async function POST(request: Request) {
     return Response.json({ error: parsed.error }, { status: parsed.status, headers: CORE_HEADERS });
   }
 
-  const now = Date.now();
-  if (now >= windowEndsAt) {
-    requestsInWindow = 0;
-    windowEndsAt = now + DRAFT_RATE_WINDOW_MS;
+  const retryAfter = consumeDraftRequest();
+  if (retryAfter) {
+    return Response.json({ error: "Too many draft requests" }, {
+      status: 429, headers: { ...CORE_HEADERS, "Retry-After": String(retryAfter) },
+    });
   }
-  if (requestsInWindow >= MAX_DRAFTS_PER_WINDOW) {
-    return Response.json(
-      { error: "Too many draft requests" },
-      {
-        status: 429,
-        headers: {
-          ...CORE_HEADERS,
-          "Retry-After": String(Math.max(1, Math.ceil((windowEndsAt - now) / 1000))),
-        },
-      }
-    );
-  }
-  requestsInWindow++;
 
   const timeoutMs = parsed.value.photo ? 20_000 : 12_000;
   const timeout = AbortSignal.timeout(timeoutMs);

@@ -11,8 +11,8 @@ registerHooks({
   },
 })
 
-const { POST, resetDraftRateLimitForTests } = await import('../app/api/ai/draft/route.ts')
-const { parseDraftBody, buildGeminiDraftPayload } = await import('../lib/ai-draft.ts')
+const { POST } = await import('../app/api/ai/draft/route.ts')
+const { parseDraftBody, buildGeminiDraftPayload, resetDraftRateLimitForTests } = await import('../lib/ai-draft.ts')
 
 // Minimal valid 1x1 PNG data URI
 const TINY_PNG_DATA_URI =
@@ -181,5 +181,13 @@ test('POST /api/ai/draft maps upstream 402/500 cleanly and enforces rate limit 4
     else process.env.AI_ANALYZE_TOKEN = prevToken
     if (prevKey === undefined) delete process.env.GEMINI_API_KEY
     else process.env.GEMINI_API_KEY = prevKey
+  }
+})
+
+test('AI and report limits agree, including escaped input',()=>{
+  for(const length of [1000,1001,4000,4001]){
+    const parsed=parseDraftBody({facts:{...VALID_FACTS,userNotes:'\n'.repeat(length)}})
+    assert.equal(parsed.ok,length<=4000)
+    if(parsed.ok) assert.equal(JSON.parse(parsed.value.factsText).userNotes.length,length)
   }
 })

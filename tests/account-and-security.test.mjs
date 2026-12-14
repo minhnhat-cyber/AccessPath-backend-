@@ -41,8 +41,16 @@ function createMockCollection(name) {
       docs.set(filter._id, structuredClone(doc))
       return { matchedCount: 1 }
     },
-    async updateOne(filter, update) {
-      const current = docs.get(filter._id)
+    find(filter) {
+      let rows = [...docs.values()].filter(d => d.campus === filter.campus && d.expiresAt > filter.expiresAt.$gt)
+      return {
+        sort() { rows.sort((a,b)=>b.observedAt-a.observedAt); return this },
+        limit(limit) { rows=rows.slice(0,limit); return this },
+        async toArray() { return rows.map(({campus,start,end,group,observedAt})=>({campus,start,end,group,observedAt})) }
+      }
+    },
+    async updateOne(filter, update, options) {
+      const current = docs.get(filter._id) ?? (options?.upsert ? {_id:filter._id} : null)
       if (!current) return { matchedCount: 0 }
       if ('version' in filter && filter.version !== current.version) return { matchedCount: 0 }
       const next = structuredClone(current)
@@ -117,7 +125,6 @@ registerHooks({
 })
 
 const {
-  DEFAULT_ACCESSIBILITY_GROUP,
   GROUP_CHANGE_COOLDOWN_MS,
   canUpdateAccessibilityGroup,
   createIpRateLimiter,
@@ -130,12 +137,13 @@ const {
 
 const { POST: accountPost, PATCH: accountPatch } = await import('../app/api/account/route.ts')
 const { POST: obstaclePost, PUT: obstaclePut } = await import('../app/api/obstacles/route.ts')
+const { POST: passagePost, GET: passageGet } = await import('../app/api/passages/route.ts')
 const { POST: routesPost } = await import('../app/api/routes/route.ts')
 
-test('makeAccount defaults accessibilityGroup to wheelchair with groupUpdatedAt and enforces 7-day group change cooldown', async () => {
+test('makeAccount saves an explicit choice with groupUpdatedAt and enforces 7-day group change cooldown', async () => {
   const t0 = new Date('2026-12-01T00:00:00.000Z')
-  const defaultAcc = await makeAccount('alice@example.com', 'Alice', 'StrongPass1234!', undefined, t0)
-  assert.equal(defaultAcc.accessibilityGroup, DEFAULT_ACCESSIBILITY_GROUP)
+  const defaultAcc = await makeAccount('alice@example.com', 'Alice', 'StrongPass1234!', 'wheelchair', t0)
+  assert.equal(defaultAcc.groupConfirmed, true)
   assert.equal(defaultAcc.accessibilityGroup, 'wheelchair')
   assert.equal(defaultAcc.groupUpdatedAt.toISOString(), t0.toISOString())
   assert.equal(publicAccount(defaultAcc).accessibilityGroup, 'wheelchair')
@@ -303,6 +311,7 @@ test('POST /api/obstacles ignores client-spoofed group and uses server-side acco
       headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '192.0.2.50' },
       body: JSON.stringify({
         action: 'register',
+        accessibilityGroup: 'vision',
         name: `User ${i}`,
         email: `user-${i}@example.com`,
         password: 'VerySecurePassword123!',
@@ -315,6 +324,7 @@ test('POST /api/obstacles ignores client-spoofed group and uses server-side acco
     headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '192.0.2.50' },
     body: JSON.stringify({
       action: 'register',
+      accessibilityGroup: 'vision',
       name: 'Sybil 6',
       email: 'sybil-6@example.com',
       password: 'VerySecurePassword123!',
@@ -396,4 +406,64 @@ test('POST /api/routes enforces Cache-Control: no-store on all responses and mar
   }))
   assert.equal(valhallaRes.headers.get('Cache-Control'), 'no-store')
   assert.equal(valhallaRes.headers.get('X-AccessPath-Feature-Tier'), 'experimental')
+})
+
+test('explicit groups, legacy confirmation, section scope and expiry, then cross-profile clearance', async t => {
+  globalThis.__ACCESSPATH_MOCK_DB__.reset()
+  registrationRateLimiter.reset()
+  const old = { MONGODB_URI: process.env.MONGODB_URI, AI_ANALYZE_TOKEN: process.env.AI_ANALYZE_TOKEN }
+  process.env.MONGODB_URI='mongodb://mock-in-memory'
+  process.env.AI_ANALYZE_TOKEN='test'
+  t.after(()=>{ for (const [k,v] of Object.entries(old)) {
+    if (v === undefined) delete process.env[k]
+    else process.env[k]=v
+  } })
+  const request = (payload, cookie='', method='POST')=>new Request('http://localhost/api/test?campus=huamak',{
+    headers:{ authorization:'Bearer test',cookie,'Content-Type':'application/json' },
+    method, body: payload && JSON.stringify(payload)
+  })
+  const register = (id,accessibilityGroup)=>accountPost(request({
+    action:'register', name:id, email:id+'@example.test',password:'MockProfileOnly123!',accessibilityGroup
+  }))
+  assert.equal((await register('missing')).status,400)
+  const cookies = []
+  for(const group of ['vision','mobility','wheelchair']){
+    const response=await register(group,group)
+    assert.equal(response.status,200)
+    cookies.push(response.headers.get('set-cookie').split(';')[0])
+  }
+  const db = globalThis.__ACCESSPATH_MOCK_DB__
+  const accounts = db.collection('accounts')
+  const legacy = accounts.docs.get('vision@example.test')
+  legacy.accessibilityGroup='wheelchair'
+  delete legacy.groupConfirmed
+  const vote={id:'wall',action:'cleared',group:'wheelchair'}
+  assert.equal(publicAccount(legacy).accessibilityGroup,undefined)
+  assert.equal((await obstaclePost(request(vote,cookies[0]))).status,409)
+  assert.equal((await accountPatch(request({accessibilityGroup:'vision'},cookies[0],'PATCH'))).status,200)
+  const section = {campus:'huamak',group:'vision',start:[13.7556,100.6258],end:[13.7556,100.6263]}
+  assert.equal((await passagePost(request(section))).status,401)
+  assert.equal((await passagePost(request(section,cookies[1]))).status,409)
+  assert.equal((await passagePost(request({...section,end:section.start},cookies[0]))).status,400)
+  assert.equal((await passagePost(request({...section,campus:'suvarnabhumi'},cookies[0]))).status,400)
+  assert.equal((await passagePost(request(section,cookies[0]))).status,200)
+  assert.equal((await passagePost(request({...section,start:section.end,end:section.start},cookies[0]))).status,200)
+  const read=async()=> (await (await passageGet(request(undefined,'','GET'))).json()).passages
+  const rows=await read()
+  assert.equal(rows.length,1)
+  assert.deepEqual(Object.keys(rows[0]).sort(),['campus','end','group','observedAt','start'])
+  const stored = [...db.collection('passages').docs.values()][0]
+  assert.deepEqual(Object.keys(stored).sort(),['_id','campus','end','expiresAt','group','observedAt','start'])
+  stored.expiresAt=new Date(0)
+  assert.equal((await read()).length,0)
+  db.collection('obstacles').docs.set('wall',{_id:'wall',version:1, confirmations:[],obstacle:{
+    id:'wall',type:'Other',duration:'temporary',observedAt:new Date().toISOString(),archived:false,
+    reports:[{reporterId:'r',impacts:{wheelchair:'impassable',vision:'passable',mobility:'passable'}}],
+    clearedCount:0,stillThereCount:0,clearedByGroups:[]
+  }})
+  for(const [i,cookie] of cookies.entries()){
+    const result = await obstaclePost(request(vote,cookie))
+    assert.equal(result.status,200)
+    assert.equal((await result.json()).obstacle.archived,i===2)
+  }
 })

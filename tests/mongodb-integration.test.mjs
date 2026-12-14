@@ -26,7 +26,8 @@ const {
   updateAccountAccessibilityGroup,
 } = await import('../lib/accounts.ts')
 
-const TEST_DB_NAME = 'accesspath_defense_integration_test'
+// A unique test DB keeps concurrent runs and existing test data isolated.
+const TEST_DB_NAME = 'accesspath_test_' + crypto.randomUUID().replaceAll('-', '')
 
 function loadMongoUri() {
   const fromEnv = process.env.MONGODB_TEST_URI?.trim() || process.env.MONGODB_URI?.trim()
@@ -85,11 +86,11 @@ function makeObstacleInput(overrides = {}) {
 
 async function cleanupCollections(db) {
   for (const name of ['obstacles', 'accounts', 'sessions', 'usage_limits']) {
-    await db.collection(name).deleteMany({})
+    await db.collection(name).drop().catch(error => { if (error.code !== 26) throw error })
   }
 }
 
-test('Real MongoDB integration suite on isolated accesspath_defense_integration_test database', async (t) => {
+test('Real MongoDB integration suite on a unique per-run database', async (t) => {
   const uri = loadMongoUri()
   if (!uri) {
     t.skip('Neither MONGODB_TEST_URI nor MONGODB_URI is configured')
@@ -103,8 +104,6 @@ test('Real MongoDB integration suite on isolated accesspath_defense_integration_
     await client.connect()
     db = client.db(TEST_DB_NAME)
     assert.equal(db.databaseName, TEST_DB_NAME)
-    await cleanupCollections(db)
-
     const obstacles = db.collection('obstacles')
     const accounts = db.collection('accounts')
     const usageLimits = db.collection('usage_limits')
@@ -333,9 +332,10 @@ test('Real MongoDB integration suite on isolated accesspath_defense_integration_
       assert.equal(sixteenth, false, 'Report 16 should exceed the 15/day limit')
     })
   } finally {
-    if (db) {
-      await cleanupCollections(db).catch(() => {})
+    try {
+      if (db) await cleanupCollections(db)
+    } finally {
+      await client.close()
     }
-    await client.close().catch(() => {})
   }
 })

@@ -5,7 +5,7 @@ import { getDatabase } from "./accesspath-db";
 import { withExpiry } from "./obstacle-lifecycle";
 import type { Group, ObstacleInput, ObstacleRecord } from "./obstacle-schema";
 
-type Confirmation = { accountId: string; group: Group; value: "still_there" | "cleared" };
+type Confirmation = { accountId: string; group: Group; groupConfirmed?: boolean; value: "still_there" | "cleared" };
 
 export type ObstacleDocument = {
   _id: string;
@@ -41,7 +41,7 @@ export class ObstacleWriteConflictError extends Error {}
 export async function saveObstacle(
   collection: Collection<ObstacleDocument>,
   incoming: ObstacleInput,
-  reporter: { id: string; name: string; role?: "admin" | "user" },
+  reporter: { id: string; name: string; accessibilityGroup?: Group; role?: "admin" | "user" },
   role: "admin" | "user" = reporter.role ?? "user"
 ) {
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -54,17 +54,18 @@ export async function saveObstacle(
       if (report.reporterId !== reporter.id || known.has(report.id)) return false;
       known.add(report.id);
       return true;
-    }).map(report => ({ ...report, reporterId: reporter.id, reporterName: reporter.name, timestamp: received }));
+    }).map(report => ({ ...report, reporterId: reporter.id, reporterName: reporter.name, reporterGroup: reporter.accessibilityGroup, timestamp: received }));
     if (!additions.length) return saved ?? null;
     const reopening = saved?.archived === true;
     if (reopening && incoming.reopenFrom !== saved.updatedAt) throw new ObstacleWriteConflictError();
     const isExpired = Boolean(saved && (saved.expired === true || withExpiry(saved).expired === true));
-    const resetCycle = reopening || isExpired;
-    const history = reopening ? existing.map(report => ({ ...report, inactive: true })) : existing;
+    const resetCycle = reopening || (isExpired && !saved?.rechecking);
+    const history = reopening ? existing.map(report => ({ ...report, inactive: true }))
+      : isExpired ? existing.map(report => ({ ...report, stale: true })) : existing;
     const reports: ObstacleRecord["reports"] = [...additions, ...history];
 
     const activeReporters = new Set(
-      reports.filter(report => !report.inactive).map(report => report.reporterId)
+      reports.filter(report => !report.inactive && !report.stale).map(report => report.reporterId)
     ).size;
     const canBePermanent = role === "admin" || activeReporters >= 2;
     let duration: ObstacleRecord["duration"];
@@ -90,7 +91,7 @@ export async function saveObstacle(
       tags: [...new Set([...(saved?.tags ?? []), ...incoming.tags])],
       reports,
       reopenFrom: undefined,
-      adminVerified: !reopening && (saved?.adminVerified ?? false),
+      rechecking: false, adminVerified: !resetCycle && (saved?.adminVerified ?? false),
       archived: false, expired: false, observedAt: received, updatedAt: received,
       stillThereCount: preserveActiveCycle ? saved!.stillThereCount : 0,
       clearedCount: preserveActiveCycle ? saved!.clearedCount : 0,
@@ -132,7 +133,7 @@ export async function changeObstacle(
   collection: Collection<ObstacleDocument>,
   id: string,
   action: "still_there" | "cleared" | "verify" | "archive",
-  actor: { id: string; group: Group; role: "admin" | "user" },
+  actor: { id: string; group?: Group; role: "admin" | "user" },
 ) {
   for (let attempt = 0; attempt < 5; attempt++) {
     const document = await collection.findOne({ _id: id });
@@ -140,27 +141,51 @@ export async function changeObstacle(
     const current = document.obstacle;
     const now = new Date();
     const obstacle = { ...current, updatedAt: now.toISOString() };
-    const confirmations = [...(document.confirmations ?? [])];
+    if (current.archived) return { status: 409, error: "This obstacle is archived" };
+    // The first new observation after expiry opens one cycle, even if it is a
+    // cleared vote. Further cleared votes must accumulate without reviving it.
+    const reset = !current.rechecking && (current.expired || withExpiry(current).expired);
+    const history = [...(document.confirmationHistory ?? [])];
+    if (reset) {
+      if (document.confirmations?.length) {
+        history.push({ endedAt: now.toISOString(), nextReportId: "action-" + action, votes: document.confirmations });
+      }
+      obstacle.reports = current.reports.map(report => ({ ...report, stale: true }));
+      obstacle.adminVerified = false;
+      obstacle.clearedCount = obstacle.stillThereCount = 0;
+      obstacle.clearedByGroups = [];
+      obstacle.rechecking = true;
+      obstacle.expired = true;
+    }
+    const confirmations = reset ? [] : [...(document.confirmations ?? [])];
     if (action === "verify" || action === "archive") {
       if (actor.role !== "admin") return { status: 403, error: "Admin access required" };
-      if (action === "archive" && current.clearedCount < 3) {
+      if (action === "archive" && obstacle.clearedCount < 3) {
         return { status: 409, error: "Three cleared confirmations are required" };
       }
-      if (action === "verify") obstacle.adminVerified = true;
+      if (action === "verify") {
+        obstacle.adminVerified = true;
+        obstacle.observedAt = now.toISOString();
+        obstacle.rechecking = obstacle.expired = false;
+      }
       else obstacle.archived = true;
     } else {
-      if (current.archived) return { status: 409, error: "This obstacle is archived" };
+      if (!actor.group) return { status: 409, error: "Confirm your profile before voting." };
       if (confirmations.some(({ accountId }) => accountId === actor.id)) {
         return { status: 409, error: "You already confirmed this obstacle" };
       }
-      confirmations.push({ accountId: actor.id, group: actor.group, value: action });
+      confirmations.push({ accountId: actor.id, group: actor.group, groupConfirmed: true, value: action });
+      // Legacy votes still count toward the total, but an implicit account
+      // default cannot satisfy a profile-specific removal condition.
+      obstacle.clearedByGroups = [...new Set(confirmations
+        .filter(vote => vote.value === "cleared" && vote.groupConfirmed)
+        .map(vote => vote.group))];
       if (action === "still_there") {
         obstacle.stillThereCount++;
         obstacle.observedAt = now.toISOString();
-        obstacle.expired = false;
+        obstacle.rechecking = obstacle.expired = false;
       } else {
         obstacle.clearedCount++;
-        obstacle.clearedByGroups = [...new Set([...obstacle.clearedByGroups, actor.group])];
       }
       if (obstacle.duration === "temporary" && obstacle.clearedCount >= Math.max(2, obstacle.stillThereCount)) {
         const groups: Group[] = ["wheelchair", "vision", "mobility"];
@@ -170,7 +195,7 @@ export async function changeObstacle(
       }
     }
     const result = await collection.updateOne({ _id: id, version: document.version }, {
-      $set: { obstacle, confirmations, updatedAt: now }, $inc: { version: 1 }
+      $set: { obstacle, confirmations, confirmationHistory: history, updatedAt: now }, $inc: { version: 1 }
     });
     if (result.matchedCount) return { status: 200, obstacle };
   }

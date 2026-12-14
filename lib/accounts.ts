@@ -4,7 +4,6 @@ import type { Collection } from "mongodb";
 import { getDatabase } from "./accesspath-db";
 import type { Group } from "./obstacle-schema";
 
-export const DEFAULT_ACCESSIBILITY_GROUP: Group = "wheelchair";
 export const GROUP_CHANGE_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
 export const REGISTER_RATE_LIMIT_MAX = 5;
 export const REGISTER_RATE_LIMIT_WINDOW_MS = 15 * 60_000;
@@ -16,6 +15,7 @@ export type Account = {
   passwordHash: string;
   role: "user" | "admin";
   accessibilityGroup?: Group;
+  groupConfirmed?: boolean;
   groupUpdatedAt?: Date;
 };
 type Session = { _id: string; accountId: string; expiresAt: Date };
@@ -49,8 +49,9 @@ export async function consumeLimit(
   return (counter?.count ?? maximum + 1) <= maximum;
 }
 
-export function resolveAccountGroup(account: Pick<Account, "accessibilityGroup">): Group {
-  return account.accessibilityGroup ?? DEFAULT_ACCESSIBILITY_GROUP;
+export function resolveAccountGroup(account: Pick<Account, "accessibilityGroup" | "groupConfirmed">) {
+  // Legacy accounts were silently assigned wheelchair. Require one explicit choice.
+  return account.groupConfirmed ? account.accessibilityGroup : undefined;
 }
 
 export function canUpdateAccessibilityGroup(
@@ -79,7 +80,7 @@ export async function updateAccountAccessibilityGroup(
   if (resolveAccountGroup(account) === nextGroup) {
     return { status: 200 as const, account };
   }
-  const check = canUpdateAccessibilityGroup(account, now.getTime());
+  const check = canUpdateAccessibilityGroup(account.groupConfirmed ? account : {}, now.getTime());
   if (!check.allowed) {
     return {
       status: 429 as const,
@@ -87,13 +88,16 @@ export async function updateAccountAccessibilityGroup(
       retryAfterSeconds: check.retryAfterSeconds
     };
   }
-  await accounts.updateOne(
-    { _id: accountId },
-    { $set: { accessibilityGroup: nextGroup, groupUpdatedAt: now } }
+  const fields = { accessibilityGroup: nextGroup, groupConfirmed: true, groupUpdatedAt: now };
+  const result = await accounts.updateOne(
+    { _id: accountId, groupUpdatedAt: account.groupUpdatedAt ?? { $exists: false },
+      groupConfirmed: account.groupConfirmed ? true : { $ne: true } },
+    { $set: fields }
   );
+  if (!result.matchedCount) return { status: 409 as const, error: "Profile changed. Reload your account." };
   return {
     status: 200 as const,
-    account: { ...account, accessibilityGroup: nextGroup, groupUpdatedAt: now }
+    account: { ...account, ...fields }
   };
 }
 
@@ -144,7 +148,7 @@ export async function makeAccount(
   email: string,
   name: string,
   password: string,
-  accessibilityGroup: Group = DEFAULT_ACCESSIBILITY_GROUP,
+  accessibilityGroup: Group,
   now = new Date()
 ): Promise<Account> {
   const salt = randomBytes(16).toString("hex");
@@ -156,6 +160,7 @@ export async function makeAccount(
     passwordHash,
     role: "user",
     accessibilityGroup,
+    groupConfirmed: true,
     groupUpdatedAt: now
   };
 }

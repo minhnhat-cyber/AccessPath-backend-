@@ -290,3 +290,51 @@ test('saveObstacle preserves confirmation counts on active obstacles and only re
   assert.equal(reopenedDoc.confirmationHistory[1].nextReportId, 'rep_04')
   assert.equal(reopenedDoc.confirmationHistory[1].votes.length, 2)
 })
+
+for (const action of ['still_there','cleared','report']) {
+  test('expiry rotates evidence once on '+action+' and keeps historical blockers as warnings',async()=>{
+    const db=memoryCollection()
+    const input=validPayload()
+    await saveObstacle(db,input,{id:'user_a',name:'A',accessibilityGroup:'wheelchair'})
+    await changeObstacle(db,input.id,'cleared',{id:'v1',role:'user',group:'wheelchair'})
+    const filter={_id:input.id}
+    const doc=await db.findOne(filter)
+    doc.obstacle.observedAt=new Date(Date.now()-2*86400000).toISOString()
+    doc.obstacle.adminVerified=true
+    await db.replaceOne({...filter,version:doc.version},doc)
+    const voter={id:'v1',role:'user',group:'vision'}
+    if(action==='report'){
+      await saveObstacle(db,{...input,reports:[{...input.reports[0],reporterId:'b',id:'new'}]},
+        {id:'b',name:'Bob',accessibilityGroup:'vision'})
+    } else {
+      assert.equal((await changeObstacle(db,input.id,action,voter)).status,200)
+    }
+    const next=await db.findOne(filter)
+    assert.equal(next.obstacle.adminVerified,false)
+    assert.equal(next.obstacle.reports.at(-1).stale,true)
+    assert.equal(next.obstacle.clearedCount,action==='cleared'?1:0)
+    assert.equal(next.confirmationHistory.length,1)
+    assert.equal(next.confirmationHistory[0].votes[0].group,'wheelchair')
+    if(action==='cleared'){
+      assert.equal((await changeObstacle(db,input.id,action,voter)).status,409)
+      const result=await changeObstacle(db,input.id,action,{...voter,id:'v2',group:'wheelchair'})
+      assert.equal(result.obstacle.archived,true)
+      assert.equal((await db.findOne(filter)).confirmationHistory.length,1)
+    }
+  })
+}
+
+test('a pre-migration default wheelchair vote cannot certify clearance for that group',async()=>{
+  const db=memoryCollection()
+  const input=validPayload()
+  await saveObstacle(db,input,{id:'user_a',name:'A'})
+  const filter={_id:input.id}
+  const doc=await db.findOne(filter)
+  doc.obstacle.clearedCount=1
+  doc.obstacle.clearedByGroups=['wheelchair']
+  doc.confirmations=[{accountId:'legacy',group:'wheelchair',value:'cleared'}]
+  await db.replaceOne({...filter,version:doc.version},doc)
+  const result=await changeObstacle(db,input.id,'cleared',{id:'new',role:'user',group:'vision'})
+  assert.equal(result.obstacle.archived,false)
+  assert.deepEqual(result.obstacle.clearedByGroups,['vision'])
+})

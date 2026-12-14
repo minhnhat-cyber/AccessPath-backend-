@@ -57,6 +57,9 @@ export async function POST(request: Request) {
     return accountResponse({ error: "Enter a valid email and a password with 12 to 128 characters." }, 400);
   }
   const { email, password, action, name, accessibilityGroup } = parsed.data;
+  if (action === "register" && !accessibilityGroup) {
+    return accountResponse({ error: "Select your confirmation profile." }, 400);
+  }
   if (action === "register") {
     const ipLimit = registrationRateLimiter.consume(extractClientIp(request));
     if (!ipLimit.allowed) {
@@ -75,7 +78,7 @@ export async function POST(request: Request) {
     let account = await accounts.findOne({ _id: email });
     if (action === "register") {
       if (account) return accountResponse({ error: "Account could not be created." }, 409);
-      account = await makeAccount(email, name!, password, accessibilityGroup);
+      account = await makeAccount(email, name!, password, accessibilityGroup!);
       await accounts.insertOne(account);
     } else if (!await checkPassword(account, password)) {
       return accountResponse({ error: "Invalid email or password." }, 401);

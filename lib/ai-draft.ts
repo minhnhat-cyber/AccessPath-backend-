@@ -1,10 +1,29 @@
 import { z } from "zod";
 
 export const DEFAULT_GEMINI_DRAFT_MODEL = "gemini-3.1-flash-lite";
-export const MAX_FACTS_LENGTH = 3000;
+export const MAX_FACTS_LENGTH = 32000;
 export const MAX_PHOTO_DATA_URI_LENGTH = 2_800_000;
 export const DRAFT_RATE_WINDOW_MS = 60_000;
 export const MAX_DRAFTS_PER_WINDOW = 10;
+
+let windowEndsAt = 0;
+let requestsInWindow = 0;
+
+export function resetDraftRateLimitForTests() {
+  windowEndsAt = requestsInWindow = 0;
+}
+
+export function consumeDraftRequest(now = Date.now()) {
+  if (now >= windowEndsAt) {
+    requestsInWindow = 0;
+    windowEndsAt = now + DRAFT_RATE_WINDOW_MS;
+  }
+  if (requestsInWindow >= MAX_DRAFTS_PER_WINDOW) {
+    return Math.max(1, Math.ceil((windowEndsAt - now) / 1000));
+  }
+  requestsInWindow++;
+  return 0;
+}
 
 const PHOTO_DATA_URI_RE =
   /^data:(image\/(?:jpeg|png|webp|gif|heic|heif|avif));base64,([A-Za-z0-9+/]+={0,2})$/;
@@ -32,7 +51,7 @@ const structuredFactsSchema = z.object({
     })
     .optional(),
   tags: z.array(z.string().max(60)).max(10).optional(),
-  userNotes: z.string().max(1000).optional(),
+  userNotes: z.string().max(4000).optional(),
 });
 
 export type ParsedPhoto = {
@@ -97,8 +116,8 @@ export function parseDraftBody(body: unknown): { ok: true; value: ParsedDraftReq
   let factsText: string;
   if (typeof record.facts === "string") {
     const trimmed = record.facts.trim();
-    if (!trimmed || trimmed.length > MAX_FACTS_LENGTH) {
-      return { ok: false, error: `Provide up to ${MAX_FACTS_LENGTH} characters of report facts`, status: 400 };
+    if (!trimmed || trimmed.length > 3000) {
+      return { ok: false, error: "Provide up to 3000 characters of report facts", status: 400 };
     }
     factsText = trimmed;
   } else if (typeof record.facts === "object" && record.facts !== null) {
@@ -159,6 +178,6 @@ export function extractGeminiDraftText(data: unknown): string | null {
     .map((part) => part.text ?? "")
     .join("")
     .trim();
-  if (result?.finishReason !== "STOP" || !draft) return null;
+  if (result?.finishReason !== "STOP" || !draft || draft.length > 4000) return null;
   return draft;
 }

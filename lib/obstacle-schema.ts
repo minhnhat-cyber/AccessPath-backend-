@@ -56,8 +56,9 @@ export type ObstacleInput = z.infer<typeof obstacleSchema>;
 export type Group = z.infer<typeof group>;
 export type PathContext = z.infer<typeof pathContextSchema>;
 export type ObstacleRecord = Omit<ObstacleInput, "reports"> & {
-  reports: (ObstacleInput["reports"][number] & { inactive?: boolean })[];
+  reports: (ObstacleInput["reports"][number] & { inactive?: boolean; stale?: boolean })[];
   adminVerified: boolean;
   archived?: boolean;
   observedAt?: string;
+  rechecking?: boolean;
 };
