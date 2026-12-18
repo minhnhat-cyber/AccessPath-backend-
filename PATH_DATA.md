@@ -1,21 +1,30 @@
-# Dữ liệu đường đi bộ AccessPath
+# AccessPath pedestrian data
 
-Chạy từ thư mục backend với Node 26. Mỗi lệnh mặc định chỉ kiểm tra, trừ khi có `--save` hoặc `--mongo`. Không dùng dữ liệu mô phỏng làm dữ liệu khảo sát.
+Run the examples from the backend directory with Node.js 26. The import command validates input by default. Use `--save` or `--mongo` to persist a snapshot.
 
-## Khảo sát tại AU
+## Survey an AU campus
 
-Sao chép `data/survey-template.csv` thành `survey.csv` và lưu UTF-8. Mỗi dòng là một vị trí quan sát, có mã segmentId riêng, lat và lon WGS84 dạng thập phân. Không lưu danh tính hoặc hành trình người khảo sát. Dùng highway là footway, path, pedestrian, steps hoặc crossing. Nếu bỏ trống highway với segmentId của survey, chương trình hiểu là footway. Mỗi vị trí khác nhau cần mã riêng.
+Copy `data/survey-template.csv` to `survey.csv` and save it as UTF-8. Record one observed location per row. Use a unique `segmentId` and WGS84 decimal coordinates in `lat` and `lon`. Exclude personal identifiers, surveyor routes and simulated observations.
 
-- widthM, kerbHeightM và restAreaDistanceM tính bằng mét. slopePercent là phần trăm có dấu theo hướng khảo sát. steps là số bậc. Chiều dài chỉ được ước tính từ LineString, không từ điểm.
-- ramp, wheelchairRamp, lighting, covered, tactilePaving và audibleSignal nhận 1 hoặc 0. Để trống nếu chưa biết. kerb nhận raised, lowered hoặc flush. smoothness dùng phân loại OSM, ví dụ bad. floodRisk nhận 1, 2, 3 tương ứng thấp, vừa, cao theo lịch sử. Không gán mức ngập của cả khu cho một điểm.
-- Kiểm tra accepted và rejected trước khi lưu. Chương trình giữ dòng hợp lệ đầu tiên theo mã trong cùng nguồn, bỏ tọa độ ngoài khung ±0,01 độ của campus. Khung này có cả đường lân cận. Không tự kết luận một điểm nằm trong trường.
+| Field | Values |
+| --- | --- |
+| `highway` | `footway`, `path`, `pedestrian`, `steps` or `crossing`. Survey rows with a segment ID default to `footway`. |
+| `widthM`, `kerbHeightM`, `restAreaDistanceM` | Metres |
+| `slopePercent` | Signed percentage in the survey direction |
+| `steps` | Number of steps |
+| `ramp`, `wheelchairRamp`, `lighting`, `covered`, `tactilePaving`, `audibleSignal` | 1 for yes, 0 for no. Leave unknown values blank. |
+| `kerb` | `raised`, `lowered` or `flush` |
+| `smoothness` | OSM classification such as `bad` |
+| `floodRisk` | 1 for low, 2 for moderate or 3 for high historical risk at that point. Avoid applying area-wide ratings to individual points. |
 
 ```powershell
 node scripts/import-paths.mjs suvarnabhumi survey survey.csv
 node scripts/import-paths.mjs suvarnabhumi survey survey.csv --save
 ```
 
-## Nguồn khác
+Review `accepted` and `rejected` before saving. The importer keeps the first valid row per ID within a source and rejects coordinates outside the campus bounding box (±0.01 degrees). The box includes nearby streets, so check campus boundaries separately. Only LineString geometry supports length estimates.
+
+## Import other sources
 
 ```powershell
 node scripts/import-paths.mjs huamak osm --save
@@ -25,15 +34,20 @@ node scripts/import-paths.mjs huamak flood flood.geojson
 node scripts/import-paths.mjs chiangmai inclusive_mobility.csv
 ```
 
-- Không truyền file cho osm để lấy hai lớp Overpass trực tiếp. Mỗi lớp giới hạn 300 đối tượng. Khi tái sử dụng, ghi nguồn [© OpenStreetMap contributors, ODbL](https://www.openstreetmap.org/copyright).
-- Các nhãn nguồn survey, au, crosswalk, flood, goodwalk, riskpoint và osm dùng chung định dạng CSV, mảng JSON hoặc GeoJSON FeatureCollection. Cột id hoặc segmentId bắt buộc. GeoJSON dùng Point hoặc LineString với thứ tự kinh độ, vĩ độ. Dữ liệu gốc XLSX, PDF, tên cột tiếng Thái hoặc hệ tọa độ khác cần chuyển về mẫu trước. Nguồn crosswalk tự gắn highway=crossing. Chỉ chuyển dữ liệu được phép sử dụng. Không giả định có dữ liệu quanh AU.
-- Với Chiang Mai, chỉ tính trung vị speed_kmh theo mode walk và wheelchair, gồm cả lúc dừng. Không lưu GPS hay tự áp tốc độ sang AU.
-- Nguồn tham khảo gồm [Bangkok Crosswalk](https://data.go.th/dataset/crosswalk_50), [Flood Risk](https://data.go.th/dataset/flood_risk), [GoodWalk](https://urbandata.theurbanis.com/opendata/gw), [Inclusive Mobility in Chiang Mai](https://data.mendeley.com/datasets/yfkgwtrmh4/1).
+Omit input files for `osm` to fetch two Overpass layers with up to 300 features each. Credit [© OpenStreetMap contributors, ODbL](https://www.openstreetmap.org/copyright) when reusing data.
 
-## Lưu và hiển thị
+The `survey`, `au`, `crosswalk`, `flood`, `goodwalk`, `riskpoint` and `osm` sources accept CSV, JSON arrays or GeoJSON FeatureCollections. Supply an `id` or `segmentId`. Use Point or LineString geometry with longitude first. The crosswalk importer sets `highway=crossing`. Convert spreadsheets, PDFs, Thai column names and other coordinate systems to the expected format first. See the [Thai data guide](data/raw/README.md). Check reuse rights and coverage near AU before importing.
 
-`--save` thay toàn bộ bản dữ liệu cùng campus và nguồn trong .path-data. Truyền cùng lúc tất cả file của nguồn đó. Không ghi đè khi không có dòng hợp lệ. Mỗi bản tối đa 2.000 đối tượng và 8 MB. Với MongoDB, cấu hình MONGODB_URI và MONGODB_DB trong môi trường, dùng --mongo để ghi collection pathSnapshots và đặt PATH_DATA_STORE=mongo cho backend để đọc. Không lưu thông tin kết nối vào Git.
+The Chiang Mai command calculates median `speed_kmh` for walking and wheelchair travel, including stops. It stores no GPS tracks and does not apply these speeds to AU routes.
 
-Bản đồ tự gọi /api/osm?campus=huamak&layer=local hoặc campus suvarnabhumi. Bộ nhớ đệm backend 60 giây, tối đa 2.000 điểm và đoạn tổng cộng cho mỗi campus. Mở lại tuyến sau khi cập nhật. Ghép gần tuyến chỉ là gợi ý, không chứng minh đúng lối đi. Không có dữ liệu không có nghĩa là đi qua được.
+Sources include [Bangkok Crosswalk](https://data.go.th/dataset/crosswalk_50), [Flood Risk](https://data.go.th/dataset/flood_risk), [GoodWalk](https://urbandata.theurbanis.com/opendata/gw) and [Inclusive Mobility in Chiang Mai](https://data.mendeley.com/datasets/yfkgwtrmh4/1).
 
-trialPoints lấy mức lớn nhất theo hồ sơ trong các điều kiện có đủ dữ liệu của một đối tượng. Bậc thang thiếu dốc cho xe lăn dùng possibleWheelchairBlock riêng, không cho điểm 0. Điểm thử nghiệm chưa hiệu chuẩn, không thay đổi Trust Points hoặc thứ tự tuyến. Không suy diễn tối trời, đang mưa hay thiếu ghế nghỉ từ các cột rỗng.
+## Store and display snapshots
+
+`--save` replaces the entire snapshot for one campus and source in `.path-data/`. Pass all files for that source together. An import with no valid rows leaves the existing snapshot intact. Each snapshot can contain up to 2,000 features and 8 MB.
+
+For MongoDB, configure `MONGODB_URI` and `MONGODB_DB` locally. Use `--mongo` to write to `pathSnapshots` and set `PATH_DATA_STORE=mongo` for the backend to read it. Keep credentials out of Git.
+
+The map requests `/api/osm?campus=huamak&layer=local` or the equivalent for `suvarnabhumi`. The backend caches results for 60 seconds and returns up to 2,000 points and segments combined per campus. Reopen the route after an update. A nearby feature may belong to a different path. Missing data cannot establish accessibility.
+
+For each feature and profile, `trialPoints` uses the highest score among conditions with sufficient data. Steps without a wheelchair ramp use the separate `possibleWheelchairBlock` flag instead of a zero score. These experimental scores are uncalibrated and do not affect Trust Points or route ranking. Blank fields provide no evidence about darkness, rain or missing seating.

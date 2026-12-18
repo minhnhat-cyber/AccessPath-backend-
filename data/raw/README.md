@@ -1,40 +1,35 @@
-# Thư mục chứa file dữ liệu thô Thái Lan (`data/raw/`)
+# Thai pedestrian data imports
 
-Đặt các file tải về từ cổng dữ liệu mở Thái Lan vào thư mục này theo đúng tiền tố tên file, sau đó chạy **1 lệnh duy nhất** từ thư mục `App/accesspath-backend`:
+Place source files in `data/raw/` using the filename prefixes below. Run the script from the backend directory.
 
 ```powershell
 .\scripts\sync-thai-data.ps1
 ```
 
-Script sẽ tự động:
-1. Kéo dữ liệu **OpenStreetMap (Overpass)** cho cả `huamak` và `suvarnabhumi`.
-2. Lọc các file bên dưới theo khung tọa độ của 2 campus (`±0.01°`), chuẩn hóa cột tiếng Thái/Anh sang định dạng AccessPath và lưu bản trung gian ở `data/prepared/`.
-3. Nạp toàn bộ vào **`.path-data/`** (`--save`) **và MongoDB `pathSnapshots`** (`--mongo` nếu `.env` có `MONGODB_URI`).
+The script fetches OpenStreetMap data through Overpass for Hua Mak and Suvarnabhumi. It filters local datasets by campus bounding box (±0.01 degrees), normalizes Thai and English columns and writes intermediate GeoJSON files to `data/prepared/`.
 
-> Để backend đọc từ MongoDB khi chạy app, đặt `PATH_DATA_STORE=mongo` trong `App/accesspath-backend/.env`.
+By default, the script saves snapshots in `.path-data/` and also writes to the MongoDB collection `pathSnapshots` when `MONGODB_URI` is configured. Set `PATH_DATA_STORE=mongo` in the backend's local `.env` to serve snapshots from MongoDB. See the [import guide](../../PATH_DATA.md) for validation and replacement rules.
 
----
+## Input files
 
-## Danh sách file cần tải đặt vào `data/raw/`
+| Example filename | Source and coverage | Campus |
+| --- | --- | --- |
+| `traffy-bangkok.csv` | [Traffy Fondue Bangkok](https://bangkok.traffy.in.th) CSV export or Kaggle's `bangkok_traffy.csv`. Reports cover damaged sidewalks, vendors, obstacles, flooding and lighting. | Hua Mak |
+| `crosswalk-bangkok.csv` or `.geojson` | [Bangkok Crosswalk](https://data.go.th/dataset/crosswalk_50) covers 50 districts. | Hua Mak |
+| `flood-bangkok.csv` or `.geojson` | Historical flood risk points from [Bangkok Flood Risk](https://data.go.th/dataset/flood_risk) or [BKK Risk Map](https://cpudapp.bangkok.go.th/riskbkk/). | Hua Mak |
+| `goodwalk-bangkok.geojson` or `.csv` | [GoodWalk / The Urbanis](https://urbandata.theurbanis.com/) provides walkability, lighting and infrastructure data. | Hua Mak |
+| `survey-suvarnabhumi.csv` | Record 20–30 field observations using the [survey template](../survey-template.csv). | Suvarnabhumi |
+| `survey-huamak.csv` | Optional field survey using the [same template](../survey-template.csv). | Hua Mak |
 
-| Tên file đặt trong `data/raw/` | Nguồn dữ liệu Thái Lan | Link tải | Campus phủ |
-|---|---|---|---|
-| `traffy-bangkok.csv` | **Traffy Fondue Bangkok** (vỉa hè hỏng, hàng rong, vật cản, ngập, thiếu đèn) | [bangkok.traffy.in.th](https://bangkok.traffy.in.th) (nút `↓ CSV`) hoặc Kaggle `bangkok_traffy.csv` | Hua Mak |
-| `crosswalk-bangkok.csv` *(hoặc `.geojson`)* | **Bangkok Crosswalk** (vạch qua đường 50 quận) | [data.go.th/dataset/crosswalk_50](https://data.go.th/dataset/crosswalk_50) | Hua Mak |
-| `flood-bangkok.csv` *(hoặc `.geojson`)* | **Bangkok Flood Risk** (điểm rủi ro ngập lịch sử) | [data.go.th/dataset/flood_risk](https://data.go.th/dataset/flood_risk) hoặc [BKK Risk Map](https://cpudapp.bangkok.go.th/riskbkk/) | Hua Mak |
-| `goodwalk-bangkok.geojson` *(hoặc `.csv`)* | **GoodWalk / The Urbanis** (chỉ số đi bộ, đèn đường, hạ tầng) | [urbandata.theurbanis.com](https://urbandata.theurbanis.com/) | Hua Mak |
-| `survey-suvarnabhumi.csv` | **Khảo sát thực địa Suvarnabhumi** (20–30 điểm thật) | Sao chép từ `../survey-template.csv` | Suvarnabhumi |
-| `survey-huamak.csv` | **Khảo sát thực địa Hua Mak** *(tùy chọn)* | Sao chép từ `../survey-template.csv` | Hua Mak |
-
-## Tùy chọn khi chạy `sync-thai-data.ps1`
+## Script options
 
 ```powershell
-# Chỉ lưu file cục bộ (.path-data), không ghi MongoDB:
+# Save locally without writing to MongoDB.
 .\scripts\sync-thai-data.ps1 -LocalOnly
 
-# Bỏ qua bước gọi Overpass OSM (khi chạy offline chỉ nạp file trong data/raw/):
+# Skip Overpass and process local inputs.
 .\scripts\sync-thai-data.ps1 -SkipOsm
 
-# Giữ cả các ticket Traffy Fondue đã hoàn thành (เสร็จสิ้น) để phân tích lịch sử:
+# Include resolved Traffy Fondue tickets for historical analysis.
 .\scripts\sync-thai-data.ps1 -IncludeFinishedTraffy
 ```
