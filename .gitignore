@@ -21,6 +21,9 @@
 /build
 
 # misc
+/.path-data/
+/data/raw/*
+!/data/raw/README.md
 .DS_Store
 *.pem
 

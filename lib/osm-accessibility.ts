@@ -3,7 +3,10 @@ export const OSM_CAMPUSES = {
   suvarnabhumi: [13.6122, 100.8371],
 } as const;
 export type OsmCampus = keyof typeof OSM_CAMPUSES;
-const tagKeys = ["highway", "wheelchair", "ramp:wheelchair", "kerb", "kerb:height", "incline", "tactile_paving"] as const;
+type Layer = "access" | "paths";
+const accessKeys = ["wheelchair", "ramp:wheelchair", "ramp", "kerb", "kerb:height", "incline", "tactile_paving", "traffic_signals:sound"];
+const tagKeys = ["highway", ...accessKeys, "width", "surface", "smoothness", "lit", "covered", "sidewalk", "footway", "crossing", "step_count", "foot", "access", "bridge", "tunnel", "layer", "area"];
+const pathTypes = new Set(["steps", "footway", "path", "pedestrian", "crossing"]);
 type Point = [number, number];
 export type OsmFeature = {
   id: string; name: string; coords: Point; geometry?: Point[]; tags: Record<string, string>;
@@ -15,12 +18,17 @@ type Element = {
 };
 type Feed = { elements?: Element[]; remark?: string; osm3s?: { timestamp_osm_base?: string } };
 
-export function osmQuery(campus: OsmCampus) {
+export function osmQuery(campus: OsmCampus, layer: Layer = "access") {
   const [lat, lon] = OSM_CAMPUSES[campus];
   // Fixed campus areas only: no arbitrary user queries or device coordinates.
   const box = [lat - 0.01, lon - 0.01, lat + 0.01, lon + 0.01].join(",");
+  if (layer === "paths") return `[out:json][timeout:15][maxsize:16777216];(
+    way["highway"~"^(footway|path|pedestrian|steps)$"]["area"!="yes"](${box});
+    node["highway"="crossing"](${box});
+    way["highway"]["sidewalk"](${box});
+  );out body geom(${box}) 301;`;
   return `[out:json][timeout:15][maxsize:16777216];(\n${[
-    '["highway"="steps"]', ...tagKeys.filter((key) => key !== "highway").map((key) => `["${key}"]`)
+    '["highway"="steps"]', ...accessKeys.map((key) => `["${key}"]`)
   ].map((filter) => `nwr${filter}(${box});`).join("\n")}\n);out body geom(${box}) 301;`;
 }
 
@@ -29,7 +37,7 @@ function point(lat: unknown, lon: unknown): Point | undefined {
     && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? [lat, lon] : undefined;
 }
 
-export function normalizeOsm(feed: Feed) {
+export function normalizeOsm(feed: Feed, layer: Layer = "access") {
   if (feed.remark || !Array.isArray(feed.elements)) throw new Error("Incomplete Overpass response");
   const seen = new Set<string>();
   const features: OsmFeature[] = [];
@@ -52,13 +60,15 @@ export function normalizeOsm(feed: Feed) {
     const tags: Record<string, string> = {};
     for (const key of tagKeys) {
       const value = item.tags?.[key];
-      if (typeof value === "string" && value.length && (key !== "highway" || value === "steps")) tags[key] = value.slice(0, 200);
+      if (typeof value === "string" && value.trim()) tags[key] = value.slice(0, 200);
     }
-    if (!Object.keys(tags).length) continue;
+    if (layer === "access" && tags.highway !== "steps" && !accessKeys.some(key => tags[key])) continue;
+    if (layer === "paths" && (tags.area === "yes" || (!pathTypes.has(tags.highway) && !tags.sidewalk))) continue;
     const geometry = rawGeometry.length <= 1000 ? rawGeometry.map((p) => point(p.lat, p.lon)) : [];
     const name = item.tags?.["name:en"] ?? item.tags?.name;
     features.push({ id, coords, tags,
-      name: typeof name === "string" ? name.slice(0, 200) : tags.highway === "steps" ? "Steps" : "Mapped accessibility information",
+      name: typeof name === "string" ? name.slice(0, 200) : tags.highway === "steps" ? "Steps"
+        : tags.highway || "Mapped accessibility information",
       ...(geometry.length > 1 && geometry.every((p) => p !== undefined) ? { geometry: geometry as Point[] } : {}),
     });
     seen.add(id);
@@ -67,23 +77,24 @@ export function normalizeOsm(feed: Feed) {
     dataTimestamp: typeof feed.osm3s?.timestamp_osm_base === "string" ? feed.osm3s.timestamp_osm_base : null };
 }
 
-// Two bounded entries, shared in-flight requests, 30-minute cache and failure cooldown.
+// Two campuses x two layers, shared in-flight requests and failure cooldown.
 export function createOsmLoader(fetcher: typeof fetch = fetch, now = Date.now) {
-  const cache = new Map<OsmCampus, { until: number; result: Promise<ReturnType<typeof normalizeOsm> & { fetchedAt: string }> }>();
-  return (campus: OsmCampus) => {
-    const existing = cache.get(campus);
+  const cache = new Map<string, { until: number; result: Promise<ReturnType<typeof normalizeOsm> & { fetchedAt: string }> }>();
+  return (campus: OsmCampus, layer: Layer = "access") => {
+    const key = campus + "/" + layer;
+    const existing = cache.get(key);
     if (existing && existing.until > now()) return existing.result;
     const result = (async () => {
       const response = await fetcher("https://overpass-api.de/api/interpreter", {
         method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json" },
-        body: new URLSearchParams({ data: osmQuery(campus) }),
+        body: new URLSearchParams({ data: osmQuery(campus, layer) }),
         signal: AbortSignal.timeout(20_000), cache: "no-store",
       });
       if (!response.ok) throw new Error("Overpass unavailable");
-      return { ...normalizeOsm(await response.json()), fetchedAt: new Date(now()).toISOString() };
+      return { ...normalizeOsm(await response.json(), layer), layer, fetchedAt: new Date(now()).toISOString() };
     })();
     const entry = { until: now() + 30 * 60_000, result };
-    cache.set(campus, entry);
+    cache.set(key, entry);
     void result.catch(() => { entry.until = now() + 60_000; });
     return result;
   };

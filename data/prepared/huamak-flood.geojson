@@ -1,0 +1,51 @@
+{
+  "type": "FeatureCollection",
+  "campus": "huamak",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "12",
+      "properties": {
+        "name": "ถนนรามคำแหง ช่วงหน้ามหาวิทยาลัยรามคำแหง (ฝั่งขาเข้า)",
+        "floodRisk": "2"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          100.6163635,
+          13.75805569
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "14",
+      "properties": {
+        "name": "ถนนหัวหมาก (รามคำแหง 24)",
+        "floodRisk": "2"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          100.6196365,
+          13.75300026
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "501",
+      "properties": {
+        "name": "311.ซอยรามคำแหง 24",
+        "floodRisk": "2"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          100.6216,
+          13.75344
+        ]
+      }
+    }
+  ]
+}

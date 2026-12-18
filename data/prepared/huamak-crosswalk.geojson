@@ -1,0 +1,216 @@
+{
+  "type": "FeatureCollection",
+  "campus": "huamak",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "bkk-cw-13-4",
+      "properties": {
+        "name": "ถนนรามคำแหง - หน้ามหาวิทยาลัยรามคำแหง",
+        "highway": "crossing"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          100.6190502,
+          13.7592075
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "bkk-cw-13-5",
+      "properties": {
+        "name": "ถนนรามคำแหง - ซอยรามคำแหง 43/1",
+        "highway": "crossing"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          100.6170002,
+          13.758902
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "bkk-cw-13-6",
+      "properties": {
+        "name": "ถนนรามคำแหง - ซอยรามคำแหง 65",
+        "highway": "crossing"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          100.6244987,
+          13.7603626
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "bkk-cw-13-14",
+      "properties": {
+        "name": "ซอยรามคำแหง 32 - ปากซอยรามคำแหง 32",
+        "highway": "crossing"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          100.6357138,
+          13.7614827
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "bkk-cw-13-15",
+      "properties": {
+        "name": "ซอยรามคำแหง 26 - ปากซอยรามคำแหง 26",
+        "highway": "crossing"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          100.6297509,
+          13.7608085
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "bkk-cw-13-16",
+      "properties": {
+        "name": "ซอยรามคำแหง 24 - แยกถาวรธวัช",
+        "highway": "crossing"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          100.6173697,
+          13.7520883
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "bkk-cw-13-17",
+      "properties": {
+        "name": "ซอยรามคำแหง 24 - ซอยรามคำแหง 24 แยก 11",
+        "highway": "crossing"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          100.6204553,
+          13.7532389
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "bkk-cw-13-18",
+      "properties": {
+        "name": "ซอยรามคำแหง 24 - หน้าสนามกีฬาราชมังคลากีฬาสถาน",
+        "highway": "crossing"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          100.6223629,
+          13.7536703
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "bkk-cw-13-19",
+      "properties": {
+        "name": "ซอยรามคำแหง 24 - ใกล้ห้างแมคโคร",
+        "highway": "crossing"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          100.6253986,
+          13.7547091
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "bkk-cw-13-20",
+      "properties": {
+        "name": "ถนนหัวหมาก - มหาวิทยาลัยเอแบค",
+        "highway": "crossing"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          100.6274452,
+          13.7553659
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "bkk-cw-13-21",
+      "properties": {
+        "name": "ถนนหัวหมาก - ปากซอยหัวหมาก 27",
+        "highway": "crossing"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          100.6299667,
+          13.7543771
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "bkk-cw-13-22",
+      "properties": {
+        "name": "ถนนหัวหมาก - ปากซอยหัวหมาก 25",
+        "highway": "crossing"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          100.6305712,
+          13.7539468
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "bkk-cw-13-23",
+      "properties": {
+        "name": "ถนนหัวหมาก - ปากซอยหัวหมาก 28",
+        "highway": "crossing"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          100.6305724,
+          13.7543827
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "bkk-cw-13-24",
+      "properties": {
+        "name": "ถนนหัวหมาก - ซอยหัวหมาก 22",
+        "highway": "crossing"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          100.6346845,
+          13.752324
+        ]
+      }
+    }
+  ]
+}

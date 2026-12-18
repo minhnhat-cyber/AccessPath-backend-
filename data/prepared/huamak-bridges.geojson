@@ -1,0 +1,86 @@
+{
+  "type": "FeatureCollection",
+  "campus": "huamak",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "bkk-bridge-419",
+      "properties": {
+        "name": "[BMA Bridge] สะพานคนเดินข้าม ซอยรามคำแหง 51/3 (+40.00 m.) ถ.รามคำแหง",
+        "highway": "steps",
+        "widthM": "1.8"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          100.61993019,
+          13.75989772
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "bkk-bridge-420",
+      "properties": {
+        "name": "[BMA Bridge] สะพานคนเดินข้าม ซอยรามคำแหง 65 (+30.00 m.) ถ.รามคำแหง",
+        "highway": "steps",
+        "widthM": "3"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          100.62475817,
+          13.76044482
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "bkk-bridge-421",
+      "properties": {
+        "name": "[BMA Bridge] สะพานคนเดินข้าม ซอยรามคำแหง 73 (+100.00 m.) ถ.รามคำแหง",
+        "highway": "steps",
+        "widthM": "2"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          100.62989519,
+          13.76103233
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "bkk-bridge-430",
+      "properties": {
+        "name": "[BMA Bridge] สะพานคนเดินข้าม ซอยรามคำแหง 41 (+30.00 m.) ถ.รามคำแหง",
+        "highway": "steps",
+        "widthM": "1.8"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          100.61627104,
+          13.75828309
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "bkk-bridge-720",
+      "properties": {
+        "name": "[BMA Bridge] สะพานคนเดินข้าม ซอยรามคำแหง 30 (+45.00 m.) ถ.รามคำแหง",
+        "highway": "steps",
+        "widthM": "2"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          100.63364388,
+          13.76146088
+        ]
+      }
+    }
+  ]
+}

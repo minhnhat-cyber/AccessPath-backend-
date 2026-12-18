@@ -26,8 +26,8 @@ const {
   updateAccountAccessibilityGroup,
 } = await import('../lib/accounts.ts')
 
-// A unique test DB keeps concurrent runs and existing test data isolated.
-const TEST_DB_NAME = 'accesspath_test_' + crypto.randomUUID().replaceAll('-', '')
+// A unique test DB keeps concurrent runs and existing test data isolated (<= 38 bytes for Atlas).
+const TEST_DB_NAME = 'accesspath_test_' + crypto.randomUUID().replaceAll('-', '').slice(0, 12)
 
 function loadMongoUri() {
   const fromEnv = process.env.MONGODB_TEST_URI?.trim() || process.env.MONGODB_URI?.trim()

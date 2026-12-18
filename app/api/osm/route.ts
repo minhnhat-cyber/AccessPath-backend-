@@ -1,5 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { loadOsmAccessibility } from "@/lib/osm-accessibility";
+import { quantify } from "@/lib/path-metrics";
+import { readSnapshots } from "@/lib/path-snapshots";
 
 export async function GET(request: Request) {
   const respond = (body: unknown, status = 200) => Response.json(body, {
@@ -13,8 +15,19 @@ export async function GET(request: Request) {
   }
   const campus = new URL(request.url).searchParams.get("campus");
   if (campus !== "huamak" && campus !== "suvarnabhumi") return respond({ error: "Invalid campus." }, 400);
+  const layer = new URL(request.url).searchParams.get("layer") ?? "access";
+  if (layer === "local") {
+    try {
+      return respond({campus, layer, ...await readSnapshots(campus)});
+    } catch {
+      return respond({ error: "Campus data unavailable." }, 503);
+    }
+  }
+  if (layer !== "access" && layer !== "paths") return respond({ error: "Invalid layer." }, 400);
   try {
-    return respond({ campus, source: "OpenStreetMap", ...await loadOsmAccessibility(campus) });
+    const feed = await loadOsmAccessibility(campus, layer);
+    return respond({ campus, source: "OpenStreetMap", ...feed,
+      features: feed.features.map(f => ({...f, source: "osm", ...quantify(f.tags, f.geometry)})) });
   } catch {
     return respond({ error: "OpenStreetMap data is unavailable. Try again later." }, 502);
   }

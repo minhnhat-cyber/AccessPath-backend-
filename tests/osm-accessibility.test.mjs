@@ -2,6 +2,25 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createOsmLoader, normalizeOsm, osmQuery } from '../lib/osm-accessibility.ts'
 
+test('paths are cached separately and keep surface and restrictions without inventing accessibility', async () => {
+  const tags = { highway: 'footway', surface: 'concrete', width: '1.2', smoothness: 'good', lit: 'no', access: 'private' }
+  const way = { type: 'way', id: 4, tags, geometry: [{ lat: 13, lon: 100 }, { lat: 13.01, lon: 100 }] }
+  const queries = []
+  const load = createOsmLoader(async (_, init) => {
+    queries.push(init.body.get('data'))
+    return Response.json({ elements: [way, { ...way, id: 5, tags: { ...tags, area: 'yes' } }] })
+  })
+  assert.equal((await load('huamak')).features.length, 0)
+  const result = await load('huamak', 'paths')
+  assert.deepEqual(result.features.map(f => f.tags), [tags])
+  assert.equal(result.layer, 'paths')
+  await load('huamak', 'paths')
+  assert.equal(queries.length, 2)
+  assert.match(queries[1], /sidewalk/)
+  assert.match(queries[1], /crossing/)
+  assert.match(queries[0], /traffic_signals:sound/)
+})
+
 test('OSM tags preserve limited/no, omit unrelated data and keep real way geometry', () => {
   const way = { type: 'way', id: 1, center: { lat: 13.75, lon: 100.62 },
     tags: { highway: 'steps', wheelchair: 'limited', 'ramp:wheelchair': 'no', name: '<script>text</script>', phone: 'private' },
