@@ -7,6 +7,7 @@ import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {pathMetrics,quantify} from '../lib/path-metrics.ts'
 import {prepare,parseCsv,mobilityStats} from '../lib/path-import.mjs'
+import {parseThailandBbox} from '../lib/osm-accessibility.ts'
 
 test('unknown fields, explicit no, zero, units and road widths stay distinct',()=>{
   const m=pathMetrics({highway:'footway', width:'850 mm', incline:'-10%',step_count:'0',lit:'no',covered:'1','kerb:height':'6cm'})
@@ -64,4 +65,17 @@ test('local import replaces only the same campus/source and rejects empty update
     assert.equal(snap.features.length,1)
     assert.equal(snap.features[0].metrics.slopePercent,9)
   } finally { rmSync(cwd,{recursive:true,force:true}) }
+})
+
+test('parseThailandBbox validates Thailand bounds and max span, and prepare accepts thailand-wide features',()=>{
+  assert.deepEqual(parseThailandBbox('18.78,98.97,18.80,99.00'),[18.78,98.97,18.80,99.00])
+  assert.equal(parseThailandBbox('13.0,100.0,14.0,101.0'),null) // > 0.5 deg span
+  assert.equal(parseThailandBbox('1.0,100.0,1.1,100.1'),null)   // outside Thailand
+  assert.equal(parseThailandBbox('13.8,100.6,13.7,100.7'),null) // south >= north
+  assert.equal(parseThailandBbox('bad'),null)
+  const cm = prepare([{id:'cm1',lat:18.7883,lon:98.9853,highway:'footway',tactile_paving:'yes'}],'thailand','osm')
+  assert.equal(cm.features.length,1)
+  assert.equal(cm.features[0].metrics.tactilePaving,1)
+  const outside = prepare([{id:'jp1',lat:35.68,lon:139.76,highway:'footway'}],'thailand','osm')
+  assert.equal(outside.rejected.outside,1)
 })

@@ -1,0 +1,39 @@
+{
+  "importedAt": "2026-12-20T08:59:07.496Z",
+  "total": 52535,
+  "bySource": {
+    "osm": 46301,
+    "crosswalk": 3518,
+    "riskpoint": 1979,
+    "flood": 737
+  },
+  "byRegion": {
+    "thailand": 46301,
+    "bangkok": 6233,
+    "sisaket": 1
+  },
+  "wheelchairBlocks": 546,
+  "conditions": {
+    "noTactile": 639,
+    "noSound": 127,
+    "stairsNoRamp": 546,
+    "rough": 644,
+    "narrow": 732,
+    "steep": 108,
+    "historicalFloodRisk": 15
+  },
+  "metrics": {
+    "crossing": 28499,
+    "audibleSignal": 221,
+    "tactilePaving": 739,
+    "lighting": 1394,
+    "covered": 993,
+    "steps": 313,
+    "widthM": 5094,
+    "lengthM": 17172,
+    "ramp": 579,
+    "slopePercent": 205,
+    "wheelchairRamp": 16,
+    "floodRisk": 941
+  }
+}

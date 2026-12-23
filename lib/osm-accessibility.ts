@@ -3,6 +3,19 @@ export const OSM_CAMPUSES = {
   suvarnabhumi: [13.6122, 100.8371],
 } as const;
 export type OsmCampus = keyof typeof OSM_CAMPUSES;
+export type Bbox = [number, number, number, number]; // [south, west, north, east]
+const MAX_BBOX_SPAN_DEG = 0.5;
+
+export function parseThailandBbox(raw: string | null): Bbox | null {
+  if (!raw) return null;
+  const parts = raw.split(",").map((s) => Number(s.trim()));
+  if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) return null;
+  const [south, west, north, east] = parts;
+  if (south < 5 || north > 21 || west < 97 || east > 106) return null;
+  if (south >= north || west >= east) return null;
+  if (north - south > MAX_BBOX_SPAN_DEG || east - west > MAX_BBOX_SPAN_DEG) return null;
+  return [south, west, north, east];
+}
 type Layer = "access" | "paths";
 const accessKeys = ["wheelchair", "ramp:wheelchair", "ramp", "kerb", "kerb:height", "incline", "tactile_paving", "traffic_signals:sound"];
 const tagKeys = ["highway", ...accessKeys, "width", "surface", "smoothness", "lit", "covered", "sidewalk", "footway", "crossing", "step_count", "foot", "access", "bridge", "tunnel", "layer", "area"];
